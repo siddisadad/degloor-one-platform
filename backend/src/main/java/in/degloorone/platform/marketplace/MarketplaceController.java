@@ -3,6 +3,7 @@ package in.degloorone.platform.marketplace;
 import in.degloorone.platform.auth.AuthService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -18,9 +19,12 @@ public class MarketplaceController {
     public record AddItem(@NotNull UUID productId, @NotNull @Min(1) @Max(99) Integer quantity) {}
     public record ChangeQuantity(@NotNull @Min(1) @Max(99) Integer quantity) {}
     public enum Fulfillment { DELIVERY, PICKUP }
+    public enum DeliveryMode { PICKUP, BUSINESS_DELIVERY, PLATFORM_DELIVERY }
+    public enum PaymentMethod { CASH, UPI_SANDBOX }
     public enum Status { PLACED, ACCEPTED, PREPARING, READY, OUT_FOR_DELIVERY, COMPLETED, CANCELLED }
     public record Checkout(@NotNull UUID idempotencyKey, @NotNull Fulfillment fulfillment,
-                           UUID addressId, @NotBlank @Pattern(regexp="[a-f0-9]{64}") String quote) {}
+                           UUID addressId, @NotBlank @Pattern(regexp="[a-f0-9]{64}") String quote, DeliveryMode deliveryMode, PaymentMethod paymentMethod,
+                           @DecimalMin("0") @DecimalMax("1000") @Digits(integer=4,fraction=2) BigDecimal expectedDeliveryFee) {}
     public record Transition(@NotNull Status status, boolean cashCollected) {}
 
     @GetMapping("/cart")

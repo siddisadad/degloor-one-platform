@@ -3,6 +3,8 @@ package in.degloorone.platform.marketplace;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import in.degloorone.platform.business.BusinessService;
+import in.degloorone.platform.delivery.DeliveryZones;
+import in.degloorone.platform.payment.PaymentSandbox;
 import in.degloorone.platform.marketplace.MarketplaceController.*;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -24,13 +26,15 @@ import org.springframework.web.server.ResponseStatusException;
 public class MarketplaceService {
     private final JdbcTemplate db;
     private final ObjectMapper json;
-    public MarketplaceService(JdbcTemplate db,ObjectMapper json) { this.db=db;this.json=json; }
+    private final DeliveryZones zones;private final PaymentSandbox sandbox;
+    public MarketplaceService(JdbcTemplate db,ObjectMapper json,DeliveryZones zones,PaymentSandbox sandbox) { this.db=db;this.json=json;this.zones=zones;this.sandbox=sandbox; }
 
     public record CartItem(UUID id,UUID productId,UUID businessId,String businessName,String name,String variantLabel,
                            BigDecimal unitPrice,int quantity,boolean available) {}
     public record Cart(List<CartItem> items,BigDecimal subtotal,String quote,boolean checkoutReady) {}
     public record OrderSummary(UUID id,UUID businessId,String businessName, String customerName,String fulfillment,
-                               String status,BigDecimal subtotal,String paymentMethod,String paymentStatus,OffsetDateTime createdAt) {}
+                               String status,BigDecimal subtotal,String paymentMethod,String paymentStatus,OffsetDateTime createdAt,
+                               String deliveryMode,BigDecimal deliveryFee,BigDecimal total,UUID deliveryId,String deliveryStatus) {}
     public record OrderItem(UUID productId,String name,String variantLabel,BigDecimal unitPrice,int quantity) {}
     public record History(String status,OffsetDateTime at) {}
     public record Order(OrderSummary summary,JsonNode deliveryAddress,List<OrderItem> items,List<History> history) {}
@@ -39,7 +43,7 @@ public class MarketplaceService {
         boolean canBuy(int count) { return published&&inStock&&approved&&(quantity==null||quantity>=count); }
     }
     private record Line(UUID id,Product product,int quantity) {}
-    private record LockedOrder(UUID customer,UUID business,String status,String fulfillment,String fingerprint) {}
+    private record LockedOrder(UUID customer,UUID business,String status,String fulfillment,String deliveryMode,String paymentMethod,String paymentStatus) {}
     private static final BigDecimal ZERO=new BigDecimal("0.00");
     private static final String PRODUCT_COLUMNS="p.*, b.name AS business_name,b.city_id,b.status AS business_status";
     private static Product product(ResultSet r)throws SQLException {
@@ -47,10 +51,10 @@ public class MarketplaceService {
             r.getString("business_name"),r.getString("name"),r.getString("variant_label"),r.getBigDecimal("price"),
             r.getBoolean("published"),r.getBoolean("in_stock"),(Integer)r.getObject("stock_quantity"),"APPROVED".equals(r.getString("business_status")));
     }
-    private static final String SUMMARY_SQL="SELECT o.*,pay.method AS payment_method,pay.status AS payment_status FROM orders o JOIN payments pay ON pay.order_id=o.id ";
+    private static final String SUMMARY_SQL="SELECT o.*,pay.method AS payment_method,pay.status AS payment_status,d.id AS delivery_id,d.status AS delivery_status FROM orders o JOIN payments pay ON pay.order_id=o.id LEFT JOIN deliveries d ON d.order_id=o.id ";
     private static final RowMapper<OrderSummary> SUMMARY=(r,n)->new OrderSummary(r.getObject("id",UUID.class),
         r.getObject("business_id",UUID.class),r.getString("business_name"),r.getString("customer_name"),r.getString("fulfillment"),
-        r.getString("status"),r.getBigDecimal("subtotal"),r.getString("payment_method"),r.getString("payment_status"),r.getObject("created_at",OffsetDateTime.class));
+        r.getString("status"),r.getBigDecimal("subtotal"),r.getString("payment_method"),r.getString("payment_status"),r.getObject("created_at",OffsetDateTime.class),r.getString("delivery_mode"),r.getBigDecimal("delivery_fee"),r.getBigDecimal("total"),r.getObject("delivery_id",UUID.class),r.getString("delivery_status"));
     private static ResponseStatusException error(HttpStatus status,String message){return new ResponseStatusException(status,message);}
     private static ResponseStatusException conflict(String message){return error(HttpStatus.CONFLICT,message);}
     private static ResponseStatusException missing(){return error(HttpStatus.NOT_FOUND,"Item or order not found");}
@@ -115,7 +119,13 @@ public class MarketplaceService {
 
     @Transactional public Order checkout(UUID user,Checkout input){
         lockUser(user);
-        String fingerprint=digest(input.fulfillment()+":"+input.addressId()+":"+input.quote());
+        DeliveryMode mode=input.deliveryMode()==null?(input.fulfillment()==Fulfillment.PICKUP?DeliveryMode.PICKUP:DeliveryMode.BUSINESS_DELIVERY):input.deliveryMode();
+        PaymentMethod payment=input.paymentMethod()==null?PaymentMethod.CASH:input.paymentMethod();
+        if((input.fulfillment()==Fulfillment.PICKUP)!=(mode==DeliveryMode.PICKUP))throw error(HttpStatus.BAD_REQUEST,"Fulfillment and delivery mode do not match");
+        BigDecimal expected=input.expectedDeliveryFee()==null?ZERO:input.expectedDeliveryFee().setScale(2);
+        // Preserve V3 idempotency fingerprints for legacy cash/pickup/business-delivery orders.
+        String fingerprint=digest(input.fulfillment()+":"+input.addressId()+":"+input.quote()+
+            (mode==DeliveryMode.PLATFORM_DELIVERY||payment==PaymentMethod.UPI_SANDBOX||expected.signum()!=0?":"+mode+":"+payment+":"+expected.toPlainString():""));
         List<UUID> previous=db.query("SELECT id FROM orders WHERE customer_id=? AND idempotency_key=?",(r,n)->r.getObject(1,UUID.class),user,input.idempotencyKey());
         if(!previous.isEmpty()){
             UUID id=previous.getFirst();
@@ -123,23 +133,30 @@ public class MarketplaceService {
             if(!fingerprint.equals(saved))throw conflict("Idempotency key already used for different checkout details");
             return detail(id);
         }
+        if(payment==PaymentMethod.UPI_SANDBOX)sandbox.requireEnabled();
         List<Line> lines=lines(user,true);
         Cart cart=view(lines);
         if(!cart.checkoutReady())throw conflict("Cart is empty or contains unavailable products");
         if(!cart.quote().equals(input.quote()))throw conflict("Prices or cart quantities changed. Review your cart and try again.");
         Product first=lines.getFirst().product();
-        String address=null;
+        String address=null;DeliveryZones.Zone zone=null;BigDecimal fee=ZERO;
         if(input.fulfillment()==Fulfillment.DELIVERY){
             if(input.addressId()==null)throw error(HttpStatus.BAD_REQUEST,"Select a saved delivery address");
             List<String> snapshots=db.query("SELECT jsonb_build_object('recipientName',recipient_name,'phone',phone,'line1',line1,'line2',line2,'area',area,'postalCode',postal_code,'cityId',city_id)::text FROM addresses WHERE id=? AND user_id=? AND city_id=?",
                 (r,n)->r.getString(1),input.addressId(),user,first.cityId());
             if(snapshots.isEmpty())throw error(HttpStatus.BAD_REQUEST,"Select your own address in the business city");
             address=snapshots.getFirst();
+            if(mode==DeliveryMode.PLATFORM_DELIVERY){
+                if(input.expectedDeliveryFee()==null)throw error(HttpStatus.BAD_REQUEST,"Confirm the quoted delivery fee");
+                String pin=db.queryForObject("SELECT postal_code FROM addresses WHERE id=? AND user_id=?",String.class,input.addressId(),user);
+                zone=zones.require(first.cityId(),pin);fee=zone.fee();
+            }
         }else if(input.addressId()!=null)throw error(HttpStatus.BAD_REQUEST,"Pickup does not require a delivery address");
+        if(fee.compareTo(expected)!=0)throw conflict("Delivery fee changed. Review the delivery quote.");
         UUID order=UUID.randomUUID();
         String customer=db.queryForObject("SELECT display_name FROM users WHERE id=?",String.class,user);
-        db.update("INSERT INTO orders(id,customer_id,business_id,business_name,customer_name,fulfillment,address_snapshot,subtotal,status,idempotency_key,request_fingerprint) VALUES (?,?,?,?,?,?,CAST(? AS jsonb),?,'PLACED',?,?)",
-            order,user,first.businessId(),first.businessName(),customer,input.fulfillment().name(),address,cart.subtotal(),input.idempotencyKey(),fingerprint);
+        db.update("INSERT INTO orders(id,customer_id,business_id,business_name,customer_name,fulfillment,address_snapshot,subtotal,status,idempotency_key,request_fingerprint,delivery_mode,delivery_fee) VALUES (?,?,?,?,?,?,CAST(? AS jsonb),?,'PLACED',?,?,?,?)",
+            order,user,first.businessId(),first.businessName(),customer,input.fulfillment().name(),address,cart.subtotal(),input.idempotencyKey(),fingerprint,mode.name(),fee);
         for(Line line:lines){
             Product product=line.product();boolean tracked=product.quantity()!=null;
             if(tracked){
@@ -150,7 +167,12 @@ public class MarketplaceService {
                 UUID.randomUUID(),order,product.id(),product.name(),product.variantLabel(),product.price(),line.quantity(),tracked);
         }
         db.update("INSERT INTO payments(order_id,method,status,amount) VALUES (?,?,'PENDING',?)",
-            order,input.fulfillment()==Fulfillment.DELIVERY?"CASH_ON_DELIVERY":"CASH_ON_PICKUP",cart.subtotal());
+            order,payment==PaymentMethod.UPI_SANDBOX?"UPI_SANDBOX":input.fulfillment()==Fulfillment.DELIVERY?"CASH_ON_DELIVERY":"CASH_ON_PICKUP",cart.subtotal().add(fee));
+        if(zone!=null){
+            UUID delivery=UUID.randomUUID();
+            db.update("INSERT INTO deliveries(id,order_id,zone_id,zone_name,status) VALUES (?,?,?,?,'CREATED')",delivery,order,zone.id(),zone.name());
+            db.update("INSERT INTO delivery_status_history(id,delivery_id,actor_id,event) VALUES (?,?,?,'CREATED')",UUID.randomUUID(),delivery,user);
+        }
         history(order,user,Status.PLACED);
         db.update("DELETE FROM cart_items WHERE user_id=?",user);
         db.update("UPDATE carts SET updated_at=now() WHERE user_id=?",user);
@@ -177,8 +199,9 @@ public class MarketplaceService {
         return new Order(summary,address,items,history);
     }
     private LockedOrder lockOrder(UUID id){
-        return db.query("SELECT customer_id,business_id,status,fulfillment,request_fingerprint FROM orders WHERE id=? FOR UPDATE",
-            (r,n)->new LockedOrder(r.getObject(1,UUID.class),r.getObject(2,UUID.class),r.getString(3),r.getString(4),r.getString(5)),id).stream().findFirst().orElseThrow(MarketplaceService::missing);
+        if(db.query("SELECT id FROM orders WHERE id=? FOR UPDATE",(r,n)->r.getObject(1,UUID.class),id).isEmpty())throw missing();
+        return db.query("SELECT o.customer_id,o.business_id,o.status,o.fulfillment,o.delivery_mode,p.method,p.status FROM orders o JOIN payments p ON p.order_id=o.id WHERE o.id=?",
+            (r,n)->new LockedOrder(r.getObject(1,UUID.class),r.getObject(2,UUID.class),r.getString(3),r.getString(4),r.getString(5),r.getString(6),r.getString(7)),id).stream().findFirst().orElseThrow(MarketplaceService::missing);
     }
     @Transactional public Order cancel(UUID user,UUID id){
         LockedOrder order=lockOrder(id);
@@ -191,7 +214,10 @@ public class MarketplaceService {
         requireOwner(user,business);LockedOrder order=lockOrder(id);
         if(!order.business().equals(business))throw missing();
         Status current=Status.valueOf(order.status());
-        if(input.cashCollected()!=(input.status()==Status.COMPLETED))throw error(HttpStatus.BAD_REQUEST,"Explicit cash collection confirmation is required only when completing an order");
+        boolean prepaid=order.paymentMethod().equals("UPI_SANDBOX");
+        if(input.cashCollected()!=(input.status()==Status.COMPLETED&&!prepaid))throw error(HttpStatus.BAD_REQUEST,"Explicit cash collection confirmation is required only when completing a cash order");
+        if(order.deliveryMode().equals("PLATFORM_DELIVERY")&&Set.of(Status.OUT_FOR_DELIVERY,Status.COMPLETED).contains(input.status()))throw conflict("Assigned courier controls platform dispatch and completion");
+        if(prepaid&&!order.paymentStatus().equals("SUCCESS")&&input.status()!=Status.CANCELLED)throw conflict("Payment must succeed before processing this order");
         if(current==input.status())return detail(id);
         if(!allowed(current,input.status(),Fulfillment.valueOf(order.fulfillment())))throw conflict("Order status transition is not allowed");
         apply(id,user,input.status());return detail(id);
@@ -206,17 +232,39 @@ public class MarketplaceService {
             default -> false;
         };
     }
+    // Internal courier path; service still checks the locked order and identified assignment.
+    @Transactional public void platformProgress(UUID actor,UUID id,boolean completed,boolean cashCollected){
+        LockedOrder order=lockOrder(id);
+        String expected=completed?"IN_TRANSIT":"ACCEPTED";
+        if(!order.deliveryMode().equals("PLATFORM_DELIVERY")||!Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM deliveries WHERE order_id=? AND partner_id=? AND status=?)",Boolean.class,id,actor,expected)))throw missing();
+        boolean prepaid=order.paymentMethod().equals("UPI_SANDBOX");
+        if(prepaid&&!order.paymentStatus().equals("SUCCESS"))throw conflict("Payment has not succeeded");
+        if(cashCollected!=(completed&&!prepaid))throw error(HttpStatus.BAD_REQUEST,"Cash confirmation does not match payment method");
+        Status from=Status.valueOf(order.status()),to=completed?Status.COMPLETED:Status.OUT_FOR_DELIVERY;
+        if(!allowed(from,to,Fulfillment.DELIVERY))throw conflict("Order is not ready for courier progress");
+        apply(id,actor,to);
+    }
     private void apply(UUID id,UUID actor,Status status){
         if(status==Status.CANCELLED){
+            String payStatus=db.queryForObject("SELECT status FROM payments WHERE order_id=?",String.class,id);
+            if("SUCCESS".equals(payStatus))throw conflict("Paid sandbox orders require refund support before cancellation");
+            db.update("UPDATE payment_attempts SET status='CANCELLED',updated_at=now() WHERE order_id=? AND status='PENDING'",id);
+            // Lock order precedes delivery changes; assigned courier is released by terminal cancellation.
+            var deliveries=db.query("SELECT id,partner_id FROM deliveries WHERE order_id=? AND status IN ('CREATED','ASSIGNED','ACCEPTED')",
+                (r,n)->new Object[]{r.getObject(1,UUID.class),r.getObject(2,UUID.class)},id);
+            for(var delivery:deliveries){
+                db.update("UPDATE deliveries SET status='CANCELLED',updated_at=now() WHERE id=?",delivery[0]);
+                db.update("INSERT INTO delivery_status_history(id,delivery_id,actor_id,event,partner_id) VALUES (?,?,?,'CANCELLED',?)",UUID.randomUUID(),delivery[0],actor,delivery[1]);
+            }
             // Restore exactly the stock reserved at checkout, once, in the same transaction.
             List<Map.Entry<UUID,Integer>> reserved=db.query("SELECT product_id,quantity FROM order_items WHERE order_id=? AND reserved_stock ORDER BY product_id",(r,n)->Map.entry(r.getObject(1,UUID.class),r.getInt(2)),id);
             for(var entry:reserved){
                 if(db.update("UPDATE products SET stock_quantity=stock_quantity+?,in_stock=true,updated_at=now() WHERE id=? AND stock_quantity IS NOT NULL",entry.getValue(),entry.getKey())!=1)
                     throw conflict("Reserved stock could not be restored");
             }
-            db.update("UPDATE payments SET status='CANCELLED',updated_at=now() WHERE order_id=? AND status='PENDING'",id);
+            db.update("UPDATE payments SET status='CANCELLED',updated_at=now() WHERE order_id=? AND status IN ('PENDING','FAILED')",id);
         }else if(status==Status.COMPLETED){
-            db.update("UPDATE payments SET status='COLLECTED',collected_at=now(),updated_at=now() WHERE order_id=? AND status='PENDING'",id);
+            db.update("UPDATE payments SET status='COLLECTED',collected_at=now(),updated_at=now() WHERE order_id=? AND status='PENDING' AND method<>'UPI_SANDBOX'",id);
         }
         db.update("UPDATE orders SET status=?,updated_at=now() WHERE id=?",status.name(),id);
         history(id,actor,status);

@@ -54,3 +54,22 @@ The previous 0.1.0 validation above is retained as a historical baseline. The or
 Use `python3 scripts/smoke.py` against a disposable stack with bootstrap admin variables, as above; the script creates unique synthetic accounts and products and generates a one-pixel test PNG. The optional `scripts/browser_marketplace_smoke.cjs` uses Playwright (separate tooling environment, `PLAYWRIGHT_MODULE` optional), `WEB_BASE`, `APP_ADMIN_EMAIL`, `APP_ADMIN_PASSWORD`, and optional `CHROME_EXECUTABLE`/`CHROME_ARGS_JSON`. The validated browser run served the Vite production bundle through a local same-origin API test proxy, using a locally available headless Chromium runtime. This is repeatable with a normally installed Playwright Chromium browser and the local development web/API stack. No actual payment or production customer data was used.
 
 The twenty source specifications are unchanged. This is a marketplace development slice, not all of DEGLOOR ONE v1.0. Image object storage/multiple photos, full variant matrix, cross-business checkout, Flutter checkout, UPI integration, tax/fee/serviceability calculation, courier dispatch and security hardening are pending.
+
+## Development increment 0.4.0 — 24 December 2026
+
+| Check | Result |
+|---|---|
+| Java 21 / Maven verify from fresh target | PASS — 6 unit tests, compilation and packaged 0.4.0-SNAPSHOT |
+| Existing V3 PostgreSQL 16.4 database | PASS — additive V4 migration; 292 HTTP checks and assertions with local sandbox enabled |
+| Fresh PostgreSQL 16.4 database | PASS — V1 through V4 migrated; same 292 checks and assertions |
+| Sandbox disabled regression | PASS — 258 HTTP checks (cash and delivery pathways); new UPI checkout and webhook return 503 |
+| Web React/Vite | PASS — Node test and production build |
+| Actual Chromium | PASS — courier application and admin approval, availability, configured PIN/fee, customer platform checkout, simulated failure and retry/success, seller readiness, admin assignment, assigned courier accepts/picks up/transits/completes, customer tracking and successful payment; no page errors |
+| Payment integrity | PASS — simultaneous intent creates reuse pending attempt; bad, expired, oversized or mismatched-signed callback rejected; simultaneous identical success callbacks create one immutable event; modified duplicate/late events rejected; unpaid cancellation, payment retry, authorization and paid-cancellation gate |
+| Delivery integrity | PASS — unavailable PIN and changed fee rejected, customer total and payment amount include confirmed fee, unapproved/wrong-access checks, decline/reassignment before acceptance, one active assignment per partner, premature pickup and seller dispatch rejected, cash confirmation, prepaid delivery, canceled job release, partner address redaction and order state synchronization |
+| Hosted GitHub CI | Workflow configured with explicit CI-only sandbox values. Previous hosted run blocked by account billing; check hosted run separately. |
+| Actual external provider / money / real deliveries / Flutter / full Docker deployment | Not tested or implemented as a production integration. |
+
+Browser smoke is optional: `scripts/browser_payment_delivery_smoke.cjs` uses Playwright and a disposable local stack with sandbox enabled, admin test credentials and the same variables as the v0.3 browser test. The validated run used the compiled React bundle served through a local same-origin test proxy with headless Chromium. Test inputs, PIN-zone policy, accounts, product, payment references and addresses were synthetic; no real payment pin/device, bank/provider account or delivery operation was used. The original twenty specifications are unchanged.
+
+The API tests run with the sandbox enabled in CI only; the application default remains disabled. The simulator is not an external payment-gateway sandbox. A selected provider, verified API contract, provider sandbox credentials supplied via a secret manager/environment, webhook endpoint configuration and reconciliation/refund design are still required. No production pilot: identity/KYC, expiry of abandoned attempts, dispatch exceptions/returns, OTP/live tracking, taxes, settlement/refunds, access/abuse hardening and performance validation remain pending.

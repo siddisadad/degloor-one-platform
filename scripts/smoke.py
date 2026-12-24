@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Against a disposable local stack only. Creates uniquely named test accounts and listings."""
-import json, os, time, urllib.request, urllib.error, uuid, struct, zlib
+import json, os, time, urllib.request, urllib.error, uuid, struct, zlib, hmac, hashlib
 from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
+print_lock=Lock()
+def passed(message):
+    with print_lock: print(message,flush=True)
 base=os.getenv('API_BASE','http://127.0.0.1:8080/api/v1').rstrip('/')
 admin_email=os.environ['APP_ADMIN_EMAIL']; admin_password=os.environ['APP_ADMIN_PASSWORD']
 nonce=uuid.uuid4().hex[:12]; password='LocalSmoke!'+nonce
@@ -12,7 +16,7 @@ def call(path, method='GET', data=None, token=None, expected=200):
         with urllib.request.urlopen(req,timeout=10) as r: status=r.status; raw=r.read()
     except urllib.error.HTTPError as e: status=e.code;raw=e.read()
     assert status in (expected if isinstance(expected,tuple) else (expected,)), f'{method} {path}: expected {expected}, got {status}'
-    print(f'PASS {method} {path} ({status})')
+    passed(f'PASS {method} {path} ({status})')
     payload=json.loads(raw) if raw else None
     return (status,payload) if isinstance(expected,tuple) else payload
 
@@ -96,7 +100,7 @@ def image_request(product,method,auth=None,content=None,expected=200):
         with urllib.request.urlopen(req,timeout=10) as r: status=r.status; raw=r.read(); media=r.headers.get('Content-Type')
     except urllib.error.HTTPError as e: status=e.code;raw=e.read();media=e.headers.get('Content-Type')
     assert status==expected, f'{method} image: expected {expected}, got {status}'
-    print(f'PASS {method} /products/{product}/image ({status})')
+    passed(f'PASS {method} /products/{product}/image ({status})')
     return raw,media
 image_request(pid,'GET',expected=404)
 image_request(pid,'PUT',other,png,403)
@@ -232,6 +236,165 @@ assert repeated[0]==repeated[1]
 transition(repeated[0],'CANCELLED')
 assert next(x for x in call('/businesses/'+bid+'/products/mine',token=token) if x['id']==manual)['stockQuantity'] is None
 assert call('/cart',token=third)['items']==[]
+# v0.4 payment and delivery. Sandbox is deliberately opt-in; test fixtures never touch money.
+sandbox_enabled=call('/payments/options',token=other)['sandboxEnabled']
+pay_product=call('/businesses/'+bid+'/products','POST',{**p,'sku':'PAY-'+nonce,'variantGroup':'','variantLabel':'','stockQuantity':20,'price':35.25},token,201)['id']
+def buy(auth=other,mode='PICKUP',method='CASH',fee=0,address=None,product=pay_product,expected=201):
+    c=call('/cart/items','POST',{'productId':product,'quantity':1},auth,201)
+    body={**checkout_body(c,'PICKUP' if mode=='PICKUP' else 'DELIVERY',address),'deliveryMode':mode,'paymentMethod':method,'expectedDeliveryFee':fee}
+    return call('/orders','POST',body,auth,expected),body
+def payment_create(order,auth=other,expected=200):
+    return call('/payments/create','POST',{'orderId':order},auth,expected)
+def signature(raw,at=None):
+    at=str(int(time.time()) if at is None else at)
+    secret=os.environ['APP_PAYMENT_SANDBOX_SECRET'].encode()
+    return at,hmac.new(secret,at.encode()+b'.'+raw,hashlib.sha256).hexdigest()
+def webhook(raw,expected=200,sign=True,at=None):
+    stamp,sig=signature(raw,at) if sign else (str(int(time.time())),'0'*64)
+    req=urllib.request.Request(base+'/payments/webhook',data=raw,method='POST',headers={'Content-Type':'application/json','X-Sandbox-Timestamp':stamp,'X-Sandbox-Signature':sig})
+    try:
+        with urllib.request.urlopen(req,timeout=10) as r: status=r.status;payload=r.read()
+    except urllib.error.HTTPError as e:status=e.code;payload=e.read()
+    assert status==expected, f'webhook expected {expected}, got {status}'
+    passed(f'PASS POST /payments/webhook ({status})')
+    return json.loads(payload)
+def event(attempt,outcome='SUCCESS',amount=None):
+    return {'eventId':str(uuid.uuid4()),'attemptId':attempt['id'],'providerReference':str(uuid.uuid4()),'outcome':outcome,'amountMinor':attempt['amountMinor'] if amount is None else amount,'currency':'INR'}
+if sandbox_enabled:
+    upi,_=buy(method='UPI_SANDBOX');uid=upi['summary']['id']
+    assert upi['summary']['paymentStatus']=='PENDING' and upi['summary']['total']==35.25
+    transition(uid,'ACCEPTED',expected=409)
+    payment_create(uid,token,404)
+    call('/payments/orders/'+uid,token=token,expected=404)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        attempts=[f.result() for f in [pool.submit(payment_create,uid),pool.submit(payment_create,uid)]]
+    first=attempts[0];assert first['id']==attempts[1]['id'] and first['amountMinor']==3525
+    call('/payments/sandbox/'+first['id']+'/simulate','POST',{'outcome':'SUCCESS'},token,404)
+    failed=call('/payments/sandbox/'+first['id']+'/simulate','POST',{'outcome':'FAILED'},other);assert failed['payment']['status']=='FAILED' and len(failed['transactions'])==1
+    assert len(call('/payments/sandbox/'+first['id']+'/simulate','POST',{'outcome':'FAILED'},other)['transactions'])==1
+    attempt=payment_create(uid);assert attempt['id']!=first['id']
+    good=event(attempt);raw=json.dumps(good).encode()
+    webhook(raw,401,sign=False);webhook(raw,401,at=int(time.time())-600)
+    webhook(b'x'*4097,413)
+    webhook(json.dumps(event(attempt,amount=1)).encode(),409)
+    webhook(json.dumps({**good,'currency':'USD'}).encode(),400)
+    # Concurrent duplicate callback deliveries both acknowledge the same immutable event.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results=[f.result() for f in [pool.submit(webhook,raw),pool.submit(webhook,raw)]]
+    assert all(v['payment']['status']=='SUCCESS' and len(v['transactions'])==2 for v in results)
+    webhook(json.dumps({**good,'providerReference':str(uuid.uuid4())}).encode(),409)
+    webhook(json.dumps(event(first)).encode(),409)
+    paid=call('/orders/'+uid,token=other);assert paid['summary']['paymentStatus']=='SUCCESS'
+    call('/orders/'+uid+'/cancel','POST',token=other,expected=409)
+    transition(uid,'ACCEPTED');transition(uid,'PREPARING');transition(uid,'READY')
+    transition(uid,'COMPLETED',True,expected=400)
+    assert transition(uid,'COMPLETED',False)['summary']['paymentStatus']=='SUCCESS'
+    call('/admin/payments',token=other,expected=403)
+    ledger=call('/admin/payments/'+uid,token=admin);assert ledger['payment']['amount']==35.25 and len(ledger['transactions'])==2
+    assert any(row['orderId']==uid for row in call('/admin/payments?status=SUCCESS',token=admin))
+    pending,_=buy(method='UPI_SANDBOX');pendingid=pending['summary']['id'];attempt=payment_create(pendingid)
+    call('/orders/'+pendingid+'/cancel','POST',token=other)
+    webhook(json.dumps(event(attempt)).encode(),409)
+    assert call('/payments/orders/'+pendingid,token=other)['attempts'][0]['status']=='CANCELLED'
+else:
+    webhook(b'{}',503,sign=False)
+    _,body=buy(method='UPI_SANDBOX',expected=503)
+    c=call('/cart',token=other)
+    for i in c['items']:call('/cart/items/'+i['id'],'DELETE',token=other,expected=204)
+
+# Create an isolated test zone and approved partner profiles.
+zone_pin='431718'
+zone_address=call('/users/me/addresses','POST',{**a,'postalCode':zone_pin,'label':'Zone test'},other,201)['id']
+outside=call('/users/me/addresses','POST',{**a,'postalCode':'431719','label':'Outside'},other,201)['id']
+call('/delivery/options?addressId='+zone_address,token=token,expected=404)
+zone_path='/admin/delivery-zones/'+city+'/'+zone_pin
+zone_data={'name':'Smoke zone '+nonce,'fee':15.00,'active':True}
+call(zone_path,'PUT',zone_data,other,403)
+# Deactivate first so previous smoke runs cannot accidentally make the zone available.
+call(zone_path,'PUT',{**zone_data,'active':False},admin)
+assert not call('/delivery/options?addressId='+zone_address,token=other)['platformAvailable']
+call(zone_path,'PUT',zone_data,admin)
+assert call('/delivery/options?addressId='+zone_address,token=other)['platformFee']==15
+assert not call('/delivery/options?addressId='+outside,token=other)['platformAvailable']
+assert any(z['postalCode']==zone_pin for z in call('/admin/delivery-zones',token=admin))
+# Check unavailable and changed quotes without consuming cart or inventory.
+c=call('/cart/items','POST',{'productId':pay_product,'quantity':1},other,201)
+body={**checkout_body(c,'DELIVERY',outside),'deliveryMode':'PLATFORM_DELIVERY','paymentMethod':'CASH','expectedDeliveryFee':15}
+call('/orders','POST',body,other,409)
+body={**body,'addressId':zone_address}
+call(zone_path,'PUT',{**zone_data,'fee':18},admin)
+call('/orders','POST',body,other,409)
+call('/orders','POST',{**body,'expectedDeliveryFee':None},other,400)
+call(zone_path,'PUT',zone_data,admin)
+platform_order=call('/orders','POST',body,other,201);platform_id=platform_order['summary']['id'];delivery_id=platform_order['summary']['deliveryId']
+assert platform_order['summary']['total']==50.25 and platform_order['summary']['deliveryFee']==15 and platform_order['summary']['deliveryStatus']=='CREATED'
+assert call('/orders','POST',body,other,201)['summary']['id']==platform_id
+assert call('/payments/orders/'+platform_id,token=other)['payment']['amount']==50.25
+assert call('/deliveries/'+delivery_id,token=other)['summary']['status']=='CREATED'
+call('/deliveries/'+delivery_id,token=third,expected=404)
+
+def courier(label,reject_first=False):
+    account=create_customer(label);auth=account['accessToken'];identifier=account['user']['id']
+    data={'cityId':city,'phone':'9000000000','vehicle':'Bicycle fixture'}
+    call('/delivery-partners/me',token=auth,expected=404)
+    call('/delivery-partners/me/availability','PUT',{'available':True},auth,403)
+    assert call('/delivery-partners/me','PUT',data,auth)['status']=='PENDING'
+    call('/admin/delivery-partners/'+identifier+'/verification','POST',{'decision':'APPROVED'},auth,403)
+    if reject_first:
+        call('/admin/delivery-partners/'+identifier+'/verification','POST',{'decision':'REJECTED'},admin,400)
+        call('/admin/delivery-partners/'+identifier+'/verification','POST',{'decision':'REJECTED','note':'Synthetic review'},admin)
+        call('/delivery-partners/me','PUT',data,auth)
+    call('/admin/delivery-partners/'+identifier+'/verification','POST',{'decision':'APPROVED'},admin)
+    assert call('/delivery-partners/me/availability','PUT',{'available':True},auth)['available']
+    return identifier,auth
+courier1,ct1=courier('courier-one',True);courier2,ct2=courier('courier-two')
+def assign(delivery,partner,auth=admin,expected=200):return call('/admin/deliveries/'+delivery+'/assign','POST',{'partnerId':partner},auth,expected)
+def progress(delivery,status,cash=False,auth=ct2,expected=200):return call('/deliveries/'+delivery+'/status','POST',{'status':status,'cashCollected':cash},auth,expected)
+assign(delivery_id,courier1,expected=409)
+transition(platform_id,'ACCEPTED')
+assign(delivery_id,courier1,auth=other,expected=403)
+assign(delivery_id,courier1)
+assert call('/deliveries/'+delivery_id,token=ct1)['deliveryAddress'] is None
+call('/deliveries/'+delivery_id+'/accept','POST',{'accept':True},ct2,404)
+call('/deliveries/'+delivery_id+'/accept','POST',{},ct1,400)
+assert call('/deliveries/'+delivery_id+'/accept','POST',{'accept':False},ct1)['summary']['status']=='CREATED'
+call('/deliveries/'+delivery_id,token=ct1,expected=404)
+assign(delivery_id,courier2)
+assert call('/deliveries/'+delivery_id+'/accept','POST',{'accept':True},ct2)['deliveryAddress']['postalCode']==zone_pin
+assert call('/delivery-partners/me/assignments',token=ct2)[0]['id']==delivery_id
+progress(delivery_id,'PICKED_UP',expected=409)
+transition(platform_id,'PREPARING');transition(platform_id,'READY')
+transition(platform_id,'OUT_FOR_DELIVERY',expected=409)
+progress(delivery_id,'IN_TRANSIT',expected=409)
+progress(delivery_id,'PICKED_UP')
+assert call('/orders/'+platform_id,token=other)['summary']['status']=='OUT_FOR_DELIVERY'
+progress(delivery_id,'IN_TRANSIT')
+progress(delivery_id,'DELIVERED',expected=400)
+done=progress(delivery_id,'DELIVERED',True);assert done['deliveryAddress'] is None and done['summary']['paymentStatus']=='COLLECTED'
+assert progress(delivery_id,'DELIVERED',True)['summary']['status']=='DELIVERED'
+assert call('/orders/'+platform_id,token=other)['summary']['status']=='COMPLETED'
+assert call('/deliveries/'+delivery_id,token=ct2)['deliveryAddress'] is None
+assert call('/deliveries/'+delivery_id,token=other)['deliveryAddress']['postalCode']==zone_pin
+
+# Cancellation before pickup releases courier and restores stock; next assignment can use the same courier.
+cancel_order,_=buy(mode='PLATFORM_DELIVERY',fee=15,address=zone_address)
+cid=cancel_order['summary']['id'];did=cancel_order['summary']['deliveryId']
+transition(cid,'ACCEPTED');assign(did,courier2)
+next_order,_=buy(mode='PLATFORM_DELIVERY',fee=15,address=zone_address,method='UPI_SANDBOX' if sandbox_enabled else 'CASH')
+nid=next_order['summary']['id'];ndid=next_order['summary']['deliveryId']
+if sandbox_enabled:
+    transition(nid,'ACCEPTED',expected=409)
+    pa=payment_create(nid);assert pa['amountMinor']==5025
+    assert call('/payments/sandbox/'+pa['id']+'/simulate','POST',{'outcome':'SUCCESS'},other)['payment']['status']=='SUCCESS'
+transition(nid,'ACCEPTED');assign(ndid,courier2,expected=409)
+transition(cid,'CANCELLED');assert call('/deliveries/'+did,token=other)['summary']['status']=='CANCELLED'
+assign(ndid,courier2);call('/deliveries/'+ndid+'/accept','POST',{'accept':True},ct2)
+transition(nid,'PREPARING');transition(nid,'READY')
+progress(ndid,'PICKED_UP');progress(ndid,'IN_TRANSIT')
+done=progress(ndid,'DELIVERED',not sandbox_enabled)
+assert done['summary']['status']=='DELIVERED' and done['summary']['paymentStatus']==('SUCCESS' if sandbox_enabled else 'COLLECTED')
+assert any(x['id']==ndid for x in call('/admin/deliveries?status=DELIVERED',token=admin))
+call('/admin/deliveries',token=other,expected=403)
 new=call('/auth/refresh','POST',{'refreshToken':owner['refreshToken']});call('/users/me',token=token,expected=401)
 call('/auth/refresh','POST',{'refreshToken':owner['refreshToken']},expected=401)
 call('/auth/logout','POST',token=new['accessToken'],expected=204);call('/users/me',token=new['accessToken'],expected=401)

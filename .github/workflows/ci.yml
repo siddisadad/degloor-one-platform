@@ -25,6 +25,8 @@ jobs:
       SPRING_DATASOURCE_PASSWORD: ci-only-password
       APP_ADMIN_EMAIL: admin@example.invalid
       APP_ADMIN_PASSWORD: ci-admin-only-password
+      APP_PAYMENT_SANDBOX_ENABLED: 'true'
+      APP_PAYMENT_SANDBOX_SECRET: ci-only-sandbox-secret-not-for-production
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4

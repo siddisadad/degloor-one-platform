@@ -1,7 +1,7 @@
 # DEGLOOR ONE
 **Everything Local. One App.** — Deshmukh Technologies LLP
 
-Single product monorepo, based on the twenty DEGLOOR ONE v1.0 specification documents. This is development increment 0.3.0, not a production release.
+Single product monorepo, based on the twenty DEGLOOR ONE v1.0 specification documents. This is development increment 0.4.0, not a production release.
 
 ## Start developing
 
@@ -49,6 +49,19 @@ No real business, identity, or payment data is seeded. The Degloor city entry is
 
 Try the complete flow with **synthetic local test data only**: owner builds and publishes a catalogue, a separate customer adds a variant to the cart, chooses delivery or pickup, places a cash order, then the owner progresses it to completion. No payment is processed by the application. The subtotal is merchandise-only; taxes, delivery fees, actual serviceability and partner assignments are not calculated.
 
+## New in v0.4.0 — Payment and delivery
+
+- Opt-in **local UPI payment sandbox** with a server-calculated INR amount, attempts, fake success/failure, HMAC-signed callback verification, immutable event and reference records, idempotency, retry and read-only admin ledger. This is not an integration with an external UPI provider and never transfers funds.
+- Keep cash on pickup, cash on business delivery and cash on platform delivery. Configure a city/PIN delivery zone and flat fee through Operations. Checkout validates same-city address ownership, active zone and quoted fee; the order snapshots merchandise subtotal, delivery fee and final total.
+- Sign in as a customer and open Deliver to submit a partner profile. Admin verifies it; approved courier can toggle availability. From Operations, admin assigns an available, approved same-city courier to an accepted order. Courier accepts/declines, picks up after the business marks READY, marks in transit and confirms delivery. Customer sees tracking; cash collection is confirmed only for cash orders. Platform-order dispatch/completion cannot be performed by a seller.
+- V4 adds payment attempts/immutable events, partner verification, delivery zones, assignments and delivery history without dropping V3 cash order data.
+
+### Enable the simulator (local development only)
+
+Leave `APP_PAYMENT_SANDBOX_ENABLED=false` unless testing. To test, set it to `true` and set `APP_PAYMENT_SANDBOX_SECRET` to a fresh random secret of at least 32 bytes in your local environment or untracked `.env`. Never use a real UPI PIN, bank account or gateway secret. The customer starts a sandbox attempt from order detail, then explicitly simulates success or failure. The signed webhook is limited to this local gateway. No live provider account is needed. The sandbox must never be enabled in a public deployment.
+
+For platform delivery, use **Operations → Delivery zones** to configure a synthetic test PIN and fee; approve a synthetic delivery partner, have that user go available, then place a platform order. A buyer's address must match an active configured PIN and the business city. Business-delivery and pickup continue without a separately calculated delivery fee. Paid sandbox cancellation is blocked pending refunds; unpaid orders can be cancelled according to the lifecycle. No tax, live GPS, distance calculation or actual delivery/payment service is involved.
+
 ## Repository structure
 
 ```
@@ -67,4 +80,4 @@ compose.yaml            local PostgreSQL + API + web environment
 
 See [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) and [docs/API.md](docs/API.md). Run `mvn -f backend/pom.xml verify` and `cd web && npm test && npm run build`. Against a disposable running stack, export `APP_ADMIN_EMAIL` and `APP_ADMIN_PASSWORD` from your local `.env` safely, then `python3 scripts/smoke.py`. The smoke test deliberately creates test users and listings; do not run against a live environment. CI does these checks automatically once GitHub Actions executes.
 
-This development increment implements cart, orders and manual cash-payment recording, but no online payment processing, service booking, delivery-partner management, jobs or reviews. Do not deploy it publicly. Before a pilot, implement rate limits, account recovery/email verification, secure client token persistence, admin MFA, session cleanup, telemetry, privacy policy, TLS, dependency scanning, and security/load testing. See the documentation for details.
+This development increment implements cart, orders, manual cash recording, the opt-in local payment sandbox, and platform delivery coordination. No live online payment processing, live courier service, refunds, service booking, jobs or reviews are implemented. Do not deploy it publicly. Before a pilot, implement rate limits, account recovery/email verification, secure client token persistence, admin MFA, session cleanup, telemetry, privacy policy, TLS, dependency scanning, and security/load testing. See the documentation for details.

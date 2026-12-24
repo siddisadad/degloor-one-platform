@@ -1,4 +1,4 @@
-# API contract — development increment 0.3.0
+# API contract — development increment 0.4.0
 
 Base `/api/v1`. JSON. Successful authenticated calls use `Authorization: Bearer <accessToken>`; roles and ownership derive from server-side identity. Errors contain `code`, `message`, `traceId` (error occurrence ID; full correlation tracing pending), `fieldErrors`.
 
@@ -61,7 +61,7 @@ This request replaces those three public fields only. Contact number and hours m
 
 Product create/update accepts optional `sku` (case-insensitive unique per business), `variantLabel` (single label such as 500 g), and `stockQuantity` (integer 0–1,000,000, or null for manual in/out availability). When quantity is supplied, positive quantity means in stock and zero means out of stock, regardless of `inStock`. When omitted or null, manual `inStock` applies and quantity is cleared. Uniqueness conflict returns 409. Public search and catalogue endpoints return `sku` and `stockQuantity` as null to avoid disclosing inventory details. The v0.3.0 extensions below add images, grouped labels and transactional stock reservation.
 
-## v0.3.0 marketplace API
+## v0.3.0 marketplace API (baseline; see v0.4 extensions below)
 
 | Method | Path | Authorization | Response |
 |---|---|---|---|
@@ -110,3 +110,50 @@ Business order status request: `{"status":"ACCEPTED","cashCollected":false}`. Pe
 | COMPLETED, CANCELLED | terminal |
 
 Completion requires `cashCollected:true` and records COLLECTED; all other actions require false. Cancellation records CANCELLED and restores reserved quantity. Invalid transition returns 409, missing collection confirmation returns 400. Repeating identical valid terminal or nonterminal status is safe. Customers may only request cancellation before acceptance. No actual funds transfer, refunds, assignment or courier tracking is performed.
+
+## v0.4.0 payment and delivery extension
+
+Checkout adds optional `deliveryMode` (`PICKUP`, `BUSINESS_DELIVERY`, `PLATFORM_DELIVERY`), `paymentMethod` (`CASH`, `UPI_SANDBOX`) and `expectedDeliveryFee` (decimal ₹). Existing requests retain cash and pickup/business delivery with zero separate fee; same request/idempotency key from V3 keeps replay compatibility. For platform delivery use fulfillment DELIVERY, an owned same-city delivery address with an active configured PIN, and the current fee from `GET /delivery/options?addressId=...`. Stale fee or unavailable zone returns 409, missing platform fee 400. Server calculates total = merchandise subtotal + delivery fee. Order summary now includes deliveryMode, deliveryFee, total, deliveryId and deliveryStatus (null for non-platform orders). No taxes or additional charges.
+
+```json
+{"idempotencyKey":"<UUID>","quote":"<server cart quote>","fulfillment":"DELIVERY","addressId":"<owned address UUID>","deliveryMode":"PLATFORM_DELIVERY","paymentMethod":"UPI_SANDBOX","expectedDeliveryFee":15.00}
+```
+
+### Payment API (local sandbox only)
+
+| Method | Path | Authorization | Response |
+|---|---|---|---|
+| GET | /payments/options | bearer | sandboxEnabled |
+| POST | /payments/create | customer owning order | create/reuse pending attempt |
+| GET | /payments/orders/{orderId} | customer owning order | payment summary, attempts and transactions |
+| POST | /payments/sandbox/{attemptId}/simulate | customer owning order, enabled local sandbox | simulate SUCCESS or FAILED |
+| POST | /payments/webhook | HMAC signed sandbox callback | verified payment view |
+| GET | /admin/payments | admin | paginated payment ledger, optional status |
+| GET | /admin/payments/{orderId} | admin | payment and recorded attempt/events |
+
+Create body `{"orderId":"<UUID>"}`; attempt has id, orderId, provider=LOCAL_SANDBOX, amountMinor (integer paise), currency=INR, status and createdAt. Simulation body `{"outcome":"SUCCESS"}` or FAILED. No real payment app is opened. A pending attempt is reused on repeated creates. Successful order cannot start another attempt; failed order can retry before acceptance. Pending UPI sandbox orders cannot be accepted by owner. Cancelling a paid sandbox order returns 409 until refund support exists.
+
+The local webhook accepts JSON with `eventId,attemptId,providerReference,outcome,amountMinor,currency`. UUIDs identify event/attempt/provider reference; outcome SUCCESS or FAILED; currency INR. Header `X-Sandbox-Timestamp` is Unix seconds. Header `X-Sandbox-Signature` is lowercase hex HMAC-SHA256 of the literal timestamp string + '.' + **unmodified body bytes** using the local secret. Timestamps outside ±300 seconds and bad signatures return 401, body over 4096 bytes 413, unmatched amount/terminal or changed event conflict 409. Exact repeated event is idempotent; no duplicate immutable transaction. Disabled sandbox returns 503 on new UPI checkout, create/simulate/webhook. Secret stays in untracked environment, never frontend code.
+
+Payment state PENDING → SUCCESS or FAILED → new PENDING attempt; unpaid cancellation CANCELLED. Cash state PENDING → COLLECTED or CANCELLED. Completed prepaid sandbox orders keep SUCCESS, not COLLECTED. Payment administration is read-only and does not represent bank settlement.
+
+### Delivery API
+
+| Method | Path | Authorization | Response |
+|---|---|---|---|
+| GET | /delivery/options?addressId={uuid} | owner of address | platformAvailable, platformFee, zoneName |
+| GET | /admin/delivery-zones | admin | configured city/PIN zones |
+| PUT | /admin/delivery-zones/{cityId}/{postalCode} | admin | upsert zone; name, fee, active |
+| GET | /delivery-partners/me | bearer | own profile or 404 |
+| PUT | /delivery-partners/me | bearer, unapproved profile | submit cityId, phone, vehicle |
+| PUT | /delivery-partners/me/availability | approved partner | available boolean |
+| GET | /admin/delivery-partners | admin | paginated profiles, optional status |
+| POST | /admin/delivery-partners/{id}/verification | admin, not self | decision APPROVED/REJECTED, note on rejection |
+| GET | /admin/deliveries | admin | paginated delivery summaries, optional status |
+| POST | /admin/deliveries/{id}/assign | admin | partnerId; approved, available, eligible same-city partner |
+| GET | /delivery-partners/me/assignments | approved partner | paginated assigned jobs |
+| GET | /deliveries/{id} | customer, business owner, assigned partner or admin | detail, history; destination redacted for unaccepted/terminal courier and admin dispatch |
+| POST | /deliveries/{id}/accept | assigned verified partner | accept boolean; false releases job to CREATED |
+| POST | /deliveries/{id}/status | assigned verified partner | status PICKED_UP/IN_TRANSIT/DELIVERED; cashCollected boolean |
+
+Admin zone fee is ₹0–₹1000, exact India PIN format, city must exist. Partner phone uses 10-digit Indian mobile format; vehicle is descriptive text. Out-of-city and inactive-zone platform checkout is rejected; zone changes do not alter existing order snapshots. Assignment requires order accepted/preparing/ready and paid if prepaid. Partner must be available and have no other active assignment. Partner does not see delivery address before acceptance or after terminal delivery; order customer and owner can still view their own snapshot. Courier progresses ACCEPTED → PICKED_UP (seller order must be READY) → IN_TRANSIT → DELIVERED. Cash completion requires explicit true; prepaid completion requires false. Owner cannot manually dispatch or complete a platform order. Customer cancellation before seller acceptance or owner cancellation through READY (unpaid/cash only) cancels delivery and restores reserved stock. Declined courier no longer has access. No GPS/OTP, actual courier network, refund, failed/returned delivery/reassignment after acceptance, or external payment integration.

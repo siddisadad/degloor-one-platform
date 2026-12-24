@@ -27,3 +27,5 @@ app:
   cors-origin: ${APP_CORS_ORIGIN:http://localhost:5173}
   admin-email: ${APP_ADMIN_EMAIL:}
   admin-password: ${APP_ADMIN_PASSWORD:}
+  payment-sandbox-enabled: ${APP_PAYMENT_SANDBOX_ENABLED:false}
+  payment-sandbox-secret: ${APP_PAYMENT_SANDBOX_SECRET:}

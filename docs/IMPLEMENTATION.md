@@ -1,4 +1,4 @@
-# Implementation increment 0.3.0
+# Implementation increment 0.4.0
 
 ## Source traceability
 
@@ -9,9 +9,10 @@
 | Business | DR-030–033, DR-080, FR-010–012, US-020/040 | Submit, own listing, resubmit, admin review and audit; public description, contact and descriptive hours edits for approved owners; document upload and verified-identity revision workflow pending |
 | Catalogue | DR-040–045, DR-081, FR-020–022, US-003/021 | Owner-only create/update/unpublish, price, category, stock/publish flag, optional SKUs and quantity, variant grouping, validated single-image upload and quantity reservation at checkout |
 | Orders | FR-040–044, US-004, TC-007/008 | Single-business cart, transactional stock and price validation, idempotent order creation, customer history, approved owner lifecycle, cancellation and stock restoration |
-| Cash payment | 12_PAYMENT_SPECIFICATION, US-004 | Separate cash payment state for delivery or pickup; UPI/provider/webhook/refund integration pending |
+| Payment | FR-050–052, 12_PAYMENT_SPECIFICATION, US-004, TC-009/010 | Cash state plus opt-in local UPI simulation, server amount, HMAC callback, immutable reference ledger, replay, failure and retry; real external provider, settlement reconciliation and refunds pending |
+| Delivery | FR-060–063, 13_DELIVERY_SPECIFICATION, US-030, TC-011/012 | PIN-based zone and fee, partner application/review/availability, administrative assignment, courier acceptance/decline, pickup/transit/delivery and customer tracking; identity documents, GPS, OTP, failed/returned shipments and earnings pending |
 | Security | 11_SECURITY, NFR-030–034 | BCrypt, random hashed tokens, ownership and role checks, no default admin, audit decision, parameterized queries; production safeguards pending |
-| UI | 07_UI_UX, 08_SYSTEM_ARCHITECTURE | React discovery, account, marketplace checkout and owner order dashboard, admin portal and Flutter discovery source; mobile full app shell and worker app pending |
+| UI | 07_UI_UX, 08_SYSTEM_ARCHITECTURE | React discovery, account, marketplace checkout, owner order dashboard, partner workspace and payment/delivery admin operations; Flutter discovery source; mobile full app shell and worker app pending |
 | Quality | 19_TEST_STRATEGY, 20_TEST_CASES | Automated unit tests and Python API smoke test for TC-001–006/015/016; API regression suite extends TC-007/008, price/stock conflicts, concurrent retries, image validation and owner/customer isolation; see VALIDATION.md |
 
 ## Design decisions requiring product confirmation
@@ -33,7 +34,8 @@
 | 0.2 | Customer address/profile, approved business contact/hours, SKU and quantity, labelled variants, owner catalogue counts | V1-to-V2 migration, private address ownership/default checks, business/product authorization and regression smoke |
 | Hardening track | Secure account recovery, auth abuse controls and mobile auth | Security and owner/role tests; Flutter analysis/build |
 | 0.3 | Image upload, grouped variants, cart, pickup/business delivery, cash order state machine, price revalidation and idempotency | Transactional checkout, stock/concurrency and authorization tests |
-| 0.4 | Verified UPI provider integration, webhook reconciliation, delivery assignment | Provider sandbox tests and retry/idempotency checks |
+| 0.4 | Local payment sandbox, signed callback ledger/retry, PIN zone fee, courier verification and assignment/tracking | Local payment and delivery lifecycle, authorization, retries and migration tests |
+| Provider/operations track | Selected external UPI provider sandbox, refunds, pending-attempt expiry, settlement reconciliation, failed/returned deliveries and production-ready courier verification | Provider contract and sandbox tests; verified operational policy |
 | 0.5 | Service profiles/requests, reviews, notifications, complaints | End-to-end test suite and operational admin workflow |
 | Pilot | Accessibility/localization, UAT, observability, privacy, security, load, deployment | No P0/P1 blockers; documented pilot approval |
 
@@ -48,7 +50,7 @@ Jobs, full delivery partner app, business SaaS, AI-assisted search and multi-cit
 - Exact quantities and internal SKUs are excluded from public catalogue/search data. Catalogue dashboard counts represent the actual returned owner products, not invented sales metrics.
 - Mobile remains the Flutter discovery starter; account, address and owner editor UI changes are React-only. Cart, purchases and delivery remain future increments.
 
-## v0.3.0 design decisions
+## v0.3.0 historical design decisions
 
 - **Single-business cart:** mixed-business checkout is rejected with a conflict; a customer can remove items and shop elsewhere. Limit 50 distinct products and 99 units per product. Quantity is checked at cart mutation and checkout, but the cart itself does not reserve inventory.
 - **Grouped variants:** a case-insensitive group name is shared by separate product records of one business; each group has distinct variant labels, SKU, price, image and inventory. React groups the variants returned by the current catalogue/search page. This is not a normalized cross-page product-family/options API; full matrix options and pagination UX are future work.
@@ -59,3 +61,12 @@ Jobs, full delivery partner app, business SaaS, AI-assisted search and multi-cit
 - **Lifecycle:** PLACED → ACCEPTED → PREPARING → READY → (OUT_FOR_DELIVERY for delivery) → COMPLETED. Customer may cancel only while PLACED. Owner may cancel through READY, not after dispatch. CANCELLED and COMPLETED are terminal. Repeating the same valid status is idempotent; status history records actor and timestamp. Separate cash payment status is PENDING, COLLECTED or CANCELLED. No refunds/returns workflow yet.
 - **Privacy:** order data is restricted to that customer or the corresponding approved business owner. Delivery address is snapshotted only for the specific order; it is not exposed in list responses. Production retention, redaction, access audit and privacy controls remain required.
 - **Scope:** React only for new marketplace UI; Flutter remains discovery starter. Online payments, business staff delegation, taxes/fees, delivery zones, notifications, production security (abuse/rate limits, MFA, session handling), load testing and operational pilot approval are pending.
+
+## v0.4.0 design decisions and pilot boundaries
+
+- **Local UPI simulator, not a third-party gateway:** provider choice and credentials have not been supplied. A local, disabled-by-default module generates test attempts and signed callbacks; it cannot move real money. When enabled, the server requires a secret of at least 32 bytes. Never enable this simulation in production. No UPI IDs/PINs, card data or real credentials are collected.
+- **Callback controls:** HMAC-SHA256 over timestamp, period and raw body; five-minute timestamp window, constant-time comparison, bounded 4 KiB body, exact order/attempt/INR minor-unit match, unique event ID and provider reference plus payload hash. The event is immutable, bound to one attempt. Same event with same bytes is acknowledged idempotently; changed bytes for the same event or late events on terminal attempts are rejected. A failed attempt can be retried with a fresh reference. Order-level lock serializes intent creation, callback and cancellation. Only paid sandbox orders can be processed; order and payment states are distinct. No refunds, automatic expiry or external settlement reconciliation; paid cancellation is intentionally blocked. Pending orders may reserve stock until cancelled.
+- **PIN-based scope:** admin controls exact city/PIN zones with a flat fee from ₹0–₹1000. Checkout validates ownership, same city, active zone and expected fee under lock; fee, total and delivery zone name are snapshotted. Existing cash and pickup/business delivery retain zero separate fee. No geocoding, distance pricing, tax, estimated arrival or guaranteed real-world serviceability.
+- **Partner verification:** authenticated customer submits phone, city and vehicle text; admin manually approves/rejects, rejection requires a note; verified profile is immutable pending future re-review. Approval grants DELIVERY_PARTNER; service checks actual verified profile and assignment ownership. Admin cannot self-approve. This is local test review, not KYC, driving licence or background verification.
+- **Delivery assignment:** platform delivery begins CREATED; admin assigns a verified, available courier in the business city after seller acceptance and successful prepaid payment (if applicable). A partial unique index limits each courier to one active assignment. Decline releases the job to CREATED; accepted jobs cannot be reassigned in this slice. Courier sees destination only after acceptance and before terminal delivery. Order first, delivery second and partner third locks serialize lifecycle, cancellation and assignment; owner can only accept/prepare/mark READY for a platform delivery, never dispatch/complete. Verified assigned courier confirms pickup when READY, marks IN_TRANSIT, then DELIVERED; order transitions to OUT_FOR_DELIVERY at pickup and COMPLETED on delivery. Customer/owner may track only their own order, admin has read-only overview. Cash collection must be explicitly confirmed by courier at delivery; prepaid sandbox needs no cash confirmation. Cancelling before pickup releases courier and stock. No OTP, actual proof of delivery, route/earnings, GPS, failed/returned deliveries or post-acceptance reassignment; operational exception policies are future work.
+- **React operations:** buyer can choose sandbox or cash, review fee and track delivery; seller has existing orders with platform controls restricted; courier portal supports registration, availability and assignments; admin uses Operations tabs for payments, zone policy, approvals and dispatch. Admin dispatch selector shows up to 100 verified profiles (backend also checks busy/city eligibility). Admin payment ledger is read-only local event history, not reconciliation against a real provider. Flutter remains discovery-only.
