@@ -1,7 +1,7 @@
 # DEGLOOR ONE
 **Everything Local. One App.** — Deshmukh Technologies LLP
 
-Single product monorepo, based on the twenty DEGLOOR ONE v1.0 specification documents. This is development increment 0.1.0, not a production release.
+Single product monorepo, based on the twenty DEGLOOR ONE v1.0 specification documents. This is development increment 0.2.0, not a production release.
 
 ## Start developing
 
@@ -31,6 +31,13 @@ Run `docker compose up -d db`. From `backend`, set `SPRING_DATASOURCE_USERNAME`,
 6. Use the Admin queue to reject or request changes with a note; owners can edit and resubmit pending/rejected/changes-requested submissions.
 
 No real business, identity, or payment data is seeded. The Degloor city entry is the initial location. Never enter real personal data into the development preview.
+
+## New in v0.2.0
+
+- Customers can edit their display name and maintain a private address book with a single default address.
+- Verified businesses can update public contact details, opening-hours text, and descriptions. Changes to the verified business identity still require a future re-verification workflow.
+- Catalogue management now supports per-business unique SKUs, variant labels and optional quantity-based availability. Quantities and SKUs are owner-only; the public catalogue shows stock status.
+- Flyway V2 upgrades the original database without dropping existing data. See [docs/API.md](docs/API.md) and [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md).
 
 ## Repository structure
 

@@ -12,10 +12,10 @@ public class BusinessService {
     public BusinessService(JdbcTemplate db){this.db=db;}
     public enum Decision { APPROVED, REJECTED, CHANGES_REQUESTED }
     public record City(UUID id,String name,String state,String country){}
-    public record PublicBusiness(UUID id,UUID cityId,String name,String category,String area,String address,String description,boolean verified){}
-    public record OwnBusiness(UUID id,UUID ownerId,UUID cityId,String name,String category,String area,String address,String description,String status,String reviewNote){}
-    private static final RowMapper<OwnBusiness> OWN=(r,n)->new OwnBusiness(r.getObject("id",UUID.class),r.getObject("owner_id",UUID.class),r.getObject("city_id",UUID.class),r.getString("name"),r.getString("category"),r.getString("area"),r.getString("address"),r.getString("description"),r.getString("status"),r.getString("review_note"));
-    private static final RowMapper<PublicBusiness> PUBLIC=(r,n)->new PublicBusiness(r.getObject("id",UUID.class),r.getObject("city_id",UUID.class),r.getString("name"),r.getString("category"),r.getString("area"),r.getString("address"),r.getString("description"),true);
+    public record PublicBusiness(UUID id,UUID cityId,String name,String category,String area,String address,String description,boolean verified,String publicPhone,String openingHours){}
+    public record OwnBusiness(UUID id,UUID ownerId,UUID cityId,String name,String category,String area,String address,String description,String status,String reviewNote,String publicPhone,String openingHours){}
+    private static final RowMapper<OwnBusiness> OWN=(r,n)->new OwnBusiness(r.getObject("id",UUID.class),r.getObject("owner_id",UUID.class),r.getObject("city_id",UUID.class),r.getString("name"),r.getString("category"),r.getString("area"),r.getString("address"),r.getString("description"),r.getString("status"),r.getString("review_note"),r.getString("public_phone"),r.getString("opening_hours"));
+    private static final RowMapper<PublicBusiness> PUBLIC=(r,n)->new PublicBusiness(r.getObject("id",UUID.class),r.getObject("city_id",UUID.class),r.getString("name"),r.getString("category"),r.getString("area"),r.getString("address"),r.getString("description"),true,r.getString("public_phone"),r.getString("opening_hours"));
     public List<City> cities(){return db.query("SELECT * FROM cities ORDER BY name",(r,n)->new City(r.getObject("id",UUID.class),r.getString("name"),r.getString("state"),r.getString("country")));}
     public static int offset(int page,int size){if(page<0||page>10000||size<1||size>100)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid pagination");return page*size;}
     public List<PublicBusiness> discover(UUID city,String category,String q,int page,int size){
@@ -36,6 +36,13 @@ public class BusinessService {
         OwnBusiness business=byId(id);
         if(r.decision()==Decision.APPROVED)db.update("INSERT INTO user_roles(user_id,role_name) VALUES (?,'BUSINESS_OWNER') ON CONFLICT DO NOTHING",business.ownerId());
         db.update("INSERT INTO audit_logs(id,actor_id,action,entity_id,details) VALUES (?,?,?,?,?)",UUID.randomUUID(),actor,"BUSINESS_VERIFICATION",id,r.decision().name());return business;
+    }
+    @Transactional public OwnBusiness updatePublicProfile(UUID user,UUID id,BusinessController.PublicProfile r){
+        String phone=r.publicPhone()==null||r.publicPhone().isBlank()?null:r.publicPhone();
+        int updated=db.update("UPDATE businesses SET public_phone=?,opening_hours=?,description=?,updated_at=now() WHERE id=? AND owner_id=? AND status='APPROVED'",phone,Objects.requireNonNullElse(r.openingHours(),"").strip(),Objects.requireNonNullElse(r.description(),"").strip(),id,user);
+        if(updated==0)throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Approved business ownership required");
+        db.update("INSERT INTO audit_logs(id,actor_id,action,entity_id,details) VALUES (?,?,?,?,?)",UUID.randomUUID(),user,"BUSINESS_PROFILE_UPDATE",id,"Public contact, hours or description updated");
+        return byId(id);
     }
     private static ResponseStatusException missing(){return new ResponseStatusException(HttpStatus.NOT_FOUND,"Business not found");}
 }
