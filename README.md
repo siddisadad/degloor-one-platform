@@ -1,7 +1,7 @@
 # DEGLOOR ONE
 **Everything Local. One App.** — Deshmukh Technologies LLP
 
-Single product monorepo, based on the twenty DEGLOOR ONE v1.0 specification documents. This is development increment 0.5.0, not a production release.
+Single product monorepo, based on the twenty DEGLOOR ONE v1.0 specification documents. This is development increment 0.6.0, not a production release.
 
 ## Start developing
 
@@ -73,6 +73,16 @@ For platform delivery, use **Operations → Delivery zones** to configure a synt
 
 V5 is additive and preserves V1–V4 data. Use only synthetic local test accounts and addresses. Service prices, payment, refunds, mandatory KYC, real dispatch, push/SMS/email, advanced availability calendars and production moderation/retention are future work.
 
+## New in v0.6.0 — Jobs and employment
+
+- Browse approved, open vacancies by city, category, employment type and keyword, or discover them in universal search. Job listings have an IST application deadline, a number of openings and an optional disclosed monthly INR salary range.
+- Sign in and create a private job seeker profile with contact, skills, education, experience and optional city/category-based job alerts. An employer gets a snapshot only when a candidate explicitly consents and applies; there is no public candidate directory.
+- Submit a separate employer profile for manual admin verification. Approved employers create or edit drafts, submit vacancies for approval, and close them. Administrators publish/reject pending jobs or remove published jobs in **Operations → Jobs & employment**.
+- Candidates submit one application per vacancy and track history. Employers shortlist, mark interview, hire or reject; candidates can withdraw before a terminal decision. Withdrawn candidate details are redacted from subsequent employer reads. Vacancy-row locking prevents concurrent hires from exceeding available positions; filled, expired and closed jobs stop accepting new applications.
+- Job alerts and application updates arrive in the existing in-app inbox and respect notification preferences. V6 is additive; the original specifications and V1–V5 remain unchanged.
+
+Test with synthetic accounts only: candidate saves a profile and enables alerts, employer submits profile, admin approves employer, employer saves/submits vacancy, admin publishes, candidate applies, employer shortlists/interviews/hires and candidate checks application history. No actual recruitment, employer KYC, resume upload, messaging, interview scheduling, offer letters, payroll, external notifications or automatic candidate screening are provided.
+
 ## Repository structure
 
 ```
@@ -91,4 +101,4 @@ compose.yaml            local PostgreSQL + API + web environment
 
 See [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) and [docs/API.md](docs/API.md). Run `mvn -f backend/pom.xml verify` and `cd web && npm test && npm run build`. Against a disposable running stack, export `APP_ADMIN_EMAIL` and `APP_ADMIN_PASSWORD` from your local `.env` safely, then `python3 scripts/smoke.py`. The smoke test deliberately creates test users and listings; do not run against a live environment. CI does these checks automatically once GitHub Actions executes.
 
-This development increment implements cart, orders, manual cash recording, the opt-in local payment sandbox, platform delivery coordination, local service requests, verified reviews, in-app notifications and support. No live online payment processing, live courier service, refunds, service payments, jobs or external notification channels are implemented. Do not deploy it publicly. Before a pilot, implement rate limits, account recovery/email verification, secure client token persistence, admin MFA, session cleanup, telemetry, privacy policy, TLS, dependency scanning, and security/load testing. See the documentation for details.
+This development increment implements cart, orders, manual cash recording, the opt-in local payment sandbox, platform delivery coordination, local service requests, verified reviews, in-app notifications, support and employment. No live online payment processing, live courier service, refunds, service payments or external notification channels are implemented. Do not deploy it publicly. Before a pilot, implement rate limits, account recovery/email verification, secure client token persistence, admin MFA, session cleanup, telemetry, privacy policy, TLS, dependency scanning, and security/load testing. See the documentation for details.

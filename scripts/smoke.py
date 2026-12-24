@@ -582,6 +582,135 @@ general=call('/complaints','POST',{'idempotencyKey':str(uuid.uuid4()),'subject':
 assert general['summary']['orderId'] is None and general['summary']['serviceRequestId'] is None
 stats=call('/admin/community/summary',token=admin);assert stats['approvedProviders']>=1 and stats['completedServices']>=1 and stats['openComplaints']>=1
 call('/admin/community/summary',token=other,expected=403)
+# Employment v0.6: employer identity, vacancy approval, consent, privacy, job alerts and hiring.
+recruiter=create_customer('recruiter'); rt=recruiter['accessToken']
+candidate1=create_customer('candidate-one'); jt1=candidate1['accessToken']
+candidate2=create_customer('candidate-two'); jt2=candidate2['accessToken']
+candidate3=create_customer('candidate-three'); jt3=candidate3['accessToken']
+emp={'name':'Synthetic employer '+nonce,'cityId':city,'area':'Fixture area','phone':'9000000001','description':'Synthetic employer profile'}
+call('/employer/me',expected=401)
+call('/employer/me',token=rt,expected=404)
+call('/employer/me','PUT',{**emp,'phone':'123'},rt,400)
+employer=call('/employer/me','PUT',emp,rt); eid=employer['id'];assert employer['status']=='PENDING'
+assert 'EMPLOYER' not in call('/users/me',token=rt)['roles']
+call('/employer/me',token=jt1,expected=404)
+category='Fixture category '+nonce
+deadline=(datetime.now(timezone(timedelta(hours=5,minutes=30)))+timedelta(days=20)).date().isoformat()
+vacancy={'title':'Synthetic vacancy '+nonce,'category':category,'area':'Fixture area','description':'Synthetic job for automated tests','requirements':'Fixture skill','employmentType':'FULL_TIME','vacancies':1,'salaryMin':10000,'salaryMax':15000,'applyBy':deadline}
+call('/employer/jobs','POST',vacancy,rt,403)
+call('/admin/employers?status=PENDING',token=rt,expected=403)
+assert any(x['id']==eid for x in call('/admin/employers?status=PENDING',token=admin))
+call('/admin/employers/'+eid+'/verification','POST',{'decision':'REJECTED'},admin,400)
+call('/admin/employers/'+eid+'/verification','POST',{'decision':'REJECTED','note':'Synthetic correction required'},admin)
+assert call('/employer/me','PUT',emp,rt)['status']=='PENDING'
+assert call('/admin/employers/'+eid+'/verification','POST',{'decision':'APPROVED'},admin)['status']=='APPROVED'
+assert 'EMPLOYER' in call('/users/me',token=rt)['roles']
+call('/employer/me','PUT',{**emp,'name':'Changed verified employer'},rt,409)
+
+def seeker(name,phone,cat,alerts=True):
+    return {'name':name,'cityId':city,'phone':phone,'skills':'Fixture skill','education':'Fixture education','experienceYears':2,'summary':'Synthetic professional summary','alertsEnabled':alerts,'alertCategory':cat}
+sp1=seeker('Private one','9000000002',category)
+sp2=seeker('Private two','9000000003',category)
+sp3=seeker('Private three','9000000004','Not matched '+nonce)
+call('/job-seeker/me',expected=401)
+call('/job-seeker/me',token=jt1,expected=404)
+call('/job-seeker/me','PUT',{**sp1,'experienceYears':-1},jt1,400)
+call('/job-seeker/me','PUT',sp1,jt1)
+assert 'JOB_SEEKER' in call('/users/me',token=jt1)['roles']
+call('/job-seeker/me','PUT',sp2,jt2)
+call('/job-seeker/me','PUT',sp3,jt3)
+call('/notifications/preferences','PUT',{'inAppEnabled':False},jt2)
+call('/employer/jobs','POST',{**vacancy,'salaryMax':None},rt,400)
+call('/employer/jobs','POST',{**vacancy,'salaryMin':20000},rt,400)
+call('/employer/jobs','POST',{**vacancy,'applyBy':'2001-01-01'},rt,400)
+call('/employer/jobs','POST',{**vacancy,'vacancies':0},rt,400)
+draft=call('/employer/jobs','POST',vacancy,rt,201); jid=draft['job']['id'];assert draft['status']=='DRAFT'
+call('/jobs/'+jid,expected=404)
+assert not call('/jobs?q='+nonce)
+call('/employer/jobs/'+jid,'PUT',vacancy,token,404)
+call('/employer/jobs/'+jid+'/applications',token=jt1,expected=404)
+call('/jobs/'+jid+'/applications','POST',{'coverNote':'Fixture','consent':True},jt1,409)
+call('/employer/jobs/'+jid+'/submit','POST',token=rt)
+call('/employer/jobs/'+jid+'/submit','POST',token=rt)
+call('/employer/jobs/'+jid,'PUT',vacancy,rt,409)
+call('/admin/jobs/'+jid+'/moderation','POST',{'decision':'PUBLISH'},rt,403)
+call('/jobs/'+jid,expected=404)
+assert any(x['job']['id']==jid for x in call('/admin/jobs?status=PENDING',token=admin))
+call('/admin/jobs/'+jid+'/moderation','POST',{'decision':'REJECT'},admin,400)
+call('/admin/jobs/'+jid+'/moderation','POST',{'decision':'REJECT','note':'Synthetic correction'},admin)
+assert call('/employer/jobs/'+jid,'PUT',vacancy,rt)['status']=='DRAFT'
+call('/employer/jobs/'+jid+'/submit','POST',token=rt)
+published=call('/admin/jobs/'+jid+'/moderation','POST',{'decision':'PUBLISH'},admin);assert published['status']=='PUBLISHED'
+call('/admin/jobs/'+jid+'/moderation','POST',{'decision':'PUBLISH'},admin)
+public=call('/jobs/'+jid);assert public['employerName']==emp['name'] and public['remainingVacancies']==1 and 'phone' not in public and 'userId' not in public
+assert [j['id'] for j in call('/jobs?q='+nonce+'&employmentType=FULL_TIME')]==[jid]
+assert not call('/jobs?q='+nonce+'&employmentType=INTERNSHIP')
+assert any(j['id']==jid for j in call('/search?type=job&q='+nonce)['jobs'])
+assert any(j['id']==jid for j in call('/search?q='+nonce)['jobs'])
+assert len([n for n in call('/notifications?size=100',token=jt1)['items'] if n['entityId']==jid and n['eventType']=='JOB_ALERT'])==1
+assert not any(n['entityId']==jid for n in call('/notifications?size=100',token=jt2)['items'])
+assert not any(n['entityId']==jid for n in call('/notifications?size=100',token=jt3)['items'])
+call('/notifications/preferences','PUT',{'inAppEnabled':True},jt2)
+call('/jobs/'+jid+'/applications','POST',{'coverNote':'Fixture','consent':False},jt1,400)
+call('/jobs/'+jid+'/applications','POST',{'coverNote':'Fixture'},jt1,400)
+call('/jobs/'+jid+'/applications','POST',{'coverNote':'Fixture','consent':True},rt,409)
+call('/jobs/'+jid+'/applications','POST',{'coverNote':'Fixture','consent':True},third,409)
+application={'coverNote':'Synthetic introduction','consent':True}
+with ThreadPoolExecutor(max_workers=2) as pool:
+    results=list(pool.map(lambda _:call('/jobs/'+jid+'/applications','POST',application,jt1,201),range(2)))
+aid1=results[0]['id'];assert aid1==results[1]['id'] and results[0]['candidate']['phone']==sp1['phone']
+call('/jobs/'+jid+'/applications','POST',{**application,'coverNote':'Different'},jt1,409)
+aid2=call('/jobs/'+jid+'/applications','POST',application,jt2,201)['id']
+aid3=call('/jobs/'+jid+'/applications','POST',application,jt3,201)['id']
+call('/job-seeker/me','PUT',{**sp1,'phone':'9000000005'},jt1)
+assert call('/job-applications/'+aid1,token=rt)['candidate']['phone']==sp1['phone']
+call('/job-applications/'+aid1,token=jt2,expected=404)
+call('/job-applications/'+aid1,token=admin,expected=404)
+call('/job-applications/'+aid1,expected=401)
+assert len(call('/employer/jobs/'+jid+'/applications',token=rt))==3
+assert [a['id'] for a in call('/job-applications',token=jt1)]==[aid1]
+assert sum(n['entityId']==aid1 and n['eventType']=='JOB_APPLICATION_UPDATE' for n in call('/notifications?size=100',token=rt)['items'])==1
+def job_transition(aid,status,t,expected=200):
+    return call('/job-applications/'+aid+'/status','POST',{'status':status},t,expected)
+job_transition(aid1,'HIRED',rt,409)
+job_transition(aid1,'SHORTLISTED',jt1,409)
+job_transition(aid1,'SHORTLISTED',jt2,404)
+job_transition(aid1,'SHORTLISTED',rt)
+assert len(job_transition(aid1,'SHORTLISTED',rt)['history'])==2
+job_transition(aid1,'INTERVIEW',rt)
+job_transition(aid2,'SHORTLISTED',rt)
+with ThreadPoolExecutor(max_workers=2) as pool:
+    hires=list(pool.map(lambda aid:job_transition(aid,'HIRED',rt,(200,409)),[aid1,aid2]))
+assert sorted(r[0] for r in hires)==[200,409]
+winner=aid1 if hires[0][0]==200 else aid2
+loser=aid2 if winner==aid1 else aid1
+winner_token=jt1 if winner==aid1 else jt2
+assert call('/job-applications/'+winner,token=winner_token)['status']=='HIRED'
+job_transition(winner,'WITHDRAWN',winner_token,409)
+job_transition(loser,'REJECTED',rt)
+withdrawn=job_transition(aid3,'WITHDRAWN',jt3);assert withdrawn['candidate']['name']==sp3['name']
+redacted=call('/job-applications/'+aid3,token=rt);assert redacted['candidate'] is None and redacted['coverNote'] is None
+job_transition(aid3,'SHORTLISTED',rt,409)
+call('/jobs/'+jid,expected=404)
+assert not call('/jobs?q='+nonce)
+assert call('/jobs/'+jid+'/applications','POST',application,jt1,201)['id']==aid1
+call('/employer/jobs/'+jid+'/close','POST',token=rt)
+call('/employer/jobs/'+jid+'/close','POST',token=rt)
+# Removal freezes hiring while leaving the parties' existing application and withdrawal available.
+secondjob=call('/employer/jobs','POST',{**vacancy,'title':'Synthetic moderation vacancy '+nonce},rt,201)['job']['id']
+call('/employer/jobs/'+secondjob+'/submit','POST',token=rt)
+call('/admin/jobs/'+secondjob+'/moderation','POST',{'decision':'PUBLISH'},admin)
+secondapp=call('/jobs/'+secondjob+'/applications','POST',application,jt1,201)['id']
+call('/admin/jobs/'+secondjob+'/moderation','POST',{'decision':'REMOVE','note':'Synthetic policy decision'},admin)
+call('/jobs/'+secondjob,expected=404)
+assert call('/job-applications/'+secondapp,token=jt1)['jobStatus']=='REMOVED'
+job_transition(secondapp,'SHORTLISTED',rt,409)
+assert any(n['entityId']==secondapp and n['eventType']=='JOB_REMOVED' for n in call('/notifications?size=100',token=jt1)['items'])
+job_transition(secondapp,'WITHDRAWN',jt1)
+assert call('/job-applications/'+secondapp,token=rt)['candidate'] is None
+call('/admin/employment/summary',token=rt,expected=403)
+jobstats=call('/admin/employment/summary',token=admin);assert jobstats['approvedEmployers']>=1 and jobstats['applications']>=4 and jobstats['hired']>=1
+
 new=call('/auth/refresh','POST',{'refreshToken':owner['refreshToken']});call('/users/me',token=token,expected=401)
 call('/auth/refresh','POST',{'refreshToken':owner['refreshToken']},expected=401)
 call('/auth/logout','POST',token=new['accessToken'],expected=204);call('/users/me',token=new['accessToken'],expected=401)

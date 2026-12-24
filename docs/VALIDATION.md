@@ -93,3 +93,23 @@ The API tests run with the sandbox enabled in CI only; the application default r
 Run `python3 scripts/smoke.py` against a disposable API stack with a local bootstrap administrator. The optional `scripts/browser_services_smoke.cjs` uses Playwright, `WEB_BASE`, `APP_ADMIN_EMAIL`, `APP_ADMIN_PASSWORD`, and optional `PLAYWRIGHT_MODULE`, `CHROME_EXECUTABLE` and `CHROME_ARGS_JSON`. Validated in actual headless Chromium with the compiled React production bundle served through a local same-origin API proxy. Test accounts, provider names, addresses, appointment requests, reviews and complaints were synthetic; no real customer information, service fulfilment or payment was used.
 
 The original twenty specifications remain unchanged. Provider verification is manual, service requests are not priced or paid bookings, and notifications are in-app only. External identity verification, payments and refunds, rebooking/calendar policy, notification delivery infrastructure, production content moderation, abuse controls, privacy/retention, security and performance testing remain pending.
+
+## Development increment 0.6.0 — Jobs and employment
+
+| Check | Result |
+|---|---|
+| Java 21 compilation and JUnit | PASS — all production and test sources compiled with Java 21 javac using the preceding release's unchanged runtime dependencies; 10/10 unit tests passed via JUnit Platform console |
+| Maven verification/package | Not confirmed — Maven dependency resolution blocked by proxy certificate trust in this environment. The Java source was compiled independently and the real Spring Boot API executed with the same library versions. CI retains Maven verify. |
+| Existing populated PostgreSQL 16.4 V5 database | PASS — Flyway added V6; previous 440-check V5 suite populated the database first; final V6 suite passed 552 HTTP checks and assertions |
+| Fresh PostgreSQL 16.4 database | PASS — V1 through V6 migrated; 552 HTTP checks and assertions |
+| Fresh database with payment simulation disabled | PASS — 518 HTTP checks and assertions |
+| React/Vite | PASS — Node test and Vite production build |
+| Actual headless Chromium | PASS — candidate profile and opted-in alert, employer submission and verification, draft submission and vacancy moderation, discovery, explicit application consent, private candidate snapshot, shortlist/interview/hire, candidate tracking and filled-vacancy removal; no page errors |
+| Job integrity/privacy | PASS — hidden unapproved/removed/filled listings, no public phone or candidate IDs, private profile and snapshot, application ownership/authorization, affirmative consent, normalized retry, withdrawal redaction, admin cannot read candidate details, concurrent application replay and simultaneous hiring limited by capacity |
+| Notifications and moderation | PASS — city/category opt-in match, duplicate publish replay, inbox opt-out, application updates and removal event, audited moderation implementation |
+| Hosted GitHub Actions | Workflow configured; not confirmed. Prior hosted runs blocked by account billing. |
+| Flutter, full Docker deployment, production security/load, actual employment | Not validated; development preview only |
+
+Run `python3 scripts/smoke.py` against a disposable local API with bootstrap administrator and optional local payment simulation. The optional `scripts/browser_jobs_smoke.cjs` uses Playwright, `WEB_BASE`, `APP_ADMIN_EMAIL`, `APP_ADMIN_PASSWORD`, and optional `PLAYWRIGHT_MODULE`, `CHROME_EXECUTABLE` and `CHROME_ARGS_JSON`. Browser validation used the compiled React bundle via a local same-origin API proxy and a locally available headless Chromium executable. All candidates, employers, descriptions, phone values and payments were synthetic, not real recruitment data.
+
+The twenty original specification documents and V1–V5 migrations are unchanged. Manual employer verification, one-time vacancy approval, text-only private candidate snapshots, monthly INR salary range, same-city/category alert preference, in-app notifications and explicit application consent are development design decisions. No documents/resume upload, real identity checks, external job channels, AI screening, offer letters, candidate messaging, payroll, deletion/retention policy, or production release is included.

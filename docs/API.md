@@ -1,4 +1,4 @@
-# API contract — development increment 0.5.0
+# API contract — development increment 0.6.0
 
 Base `/api/v1`. JSON. Successful authenticated calls use `Authorization: Bearer <accessToken>`; roles and ownership derive from server-side identity. Errors contain `code`, `message`, `traceId` (error occurrence ID; full correlation tracing pending), `fieldErrors`.
 
@@ -29,7 +29,7 @@ Base `/api/v1`. JSON. Successful authenticated calls use `Authorization: Bearer 
 | POST | /businesses/{id}/products | approved owner | 201 product |
 | PUT | /products/{id} | approved owner | updated product |
 | DELETE | /products/{id} | approved owner | 204 unpublished |
-| GET | /search | public | businesses + products; filters q/type/cityId/category/page/size |
+| GET | /search | public | businesses + products + services + jobs; filters q/type/cityId/category/page/size |
 
 Admin verification endpoint is placed under `/admin` for explicit security boundary, rather than `/businesses/{id}/verification` listed in v1.0. Request fields are `decision` (`APPROVED`, `REJECTED`, `CHANGES_REQUESTED`) and `note` (required for non-approval). A reviewer cannot approve their own submitted business.
 
@@ -41,7 +41,7 @@ Product create/update:
 ```json
 {"name":"Example item","category":"Groceries","description":"Development fixture","price":50.00,"inStock":true,"published":false}
 ```
-Registration requires `email`, `displayName`, `password`; login requires email/password; refresh requires `refreshToken`. Duplicate registration is rejected with 409. Access denied 401/403. Public requests for non-approved businesses return 404. Search result is `{ "businesses": [...], "products": [...] }` and accepts type `all`, `business`, `product`. Page starts at zero, size 1–100, default 20 per result type. The service search type is planned but not implemented.
+Registration requires `email`, `displayName`, `password`; login requires email/password; refresh requires `refreshToken`. Duplicate registration is rejected with 409. Access denied 401/403. Public requests for non-approved businesses return 404. Search result is `{ "businesses": [...], "products": [...], "services": [...], "jobs": [...] }` and accepts type `all`, `business`, `product`, `service`, `job`. Page starts at zero, size 1–100, default 20 per result type. Unselected result types return empty lists.
 
 ## Profile, address and inventory contracts (v0.2.0 baseline)
 
@@ -246,3 +246,51 @@ Transactional event key is deduplicated per recipient. Existing order, payment, 
 | GET | /admin/community/summary | admin | counts of verification/category/request/review/ticket state |
 
 Ticket body `{"idempotencyKey":"<UUID>","subject":"Example issue","description":"Synthetic ticket","serviceRequestId":"<own service UUID>"}`. orderId may replace serviceRequestId; omit both for general support. Never supply both. Linked transaction party is customer or corresponding business/service provider. Ticket remains private to reporter/admin, not counterparty. Same key exact retry safe; different data 409. Admin body `{"status":"IN_REVIEW","response":"We are reviewing the issue"}`, then RESOLVED with response. OPEN may also resolve directly; same state/response repeat safe; resolved terminal. Reporter sees admin response, not internal actor ID. No attachments/chat/appeal or automatic refund. All list endpoints page 0+, size 1–100 unless otherwise specified.
+
+## v0.6.0 employment
+
+### Public vacancies and private profiles
+
+| Method | Path | Authorization | Response |
+|---|---|---|---|
+| GET | /jobs | public | paginated open vacancies |
+| GET | /jobs/{id} | public | approved, open vacancy or 404 |
+| GET | /job-seeker/me | bearer | own private profile or 404 |
+| PUT | /job-seeker/me | bearer | saved profile, grants JOB_SEEKER |
+| GET | /employer/me | bearer | own employer profile or 404 |
+| PUT | /employer/me | bearer | pending employer submission |
+| GET | /admin/employers | admin | paginated employer queue, optional status |
+| POST | /admin/employers/{id}/verification | admin, not employer | verification status and review note |
+
+Public job filters: q (max 150), cityId, category (case-insensitive exact match), employmentType (FULL_TIME, PART_TIME, CONTRACT, INTERNSHIP), page and size. Search type job and all include open job listings. Public DTO includes job UUID, employer display name, city/name, title/category/area, description/requirements, employment type, vacancies/remainingVacancies, salaryMin/salaryMax, applyBy and publishedAt. No private contact, candidate data or employer user ID.
+
+Seeker body: `{"name":"Example candidate","cityId":"<UUID>","phone":"9000000000","skills":"Example skills","education":"Example education","experienceYears":2,"summary":"Optional summary","alertsEnabled":true,"alertCategory":"Retail"}`. Name/phone/skills/education/city required, experience 0–60. Optional alertCategory blank matches all categories in selected city. Alerts default off in UI; global inAppEnabled preference also applies. Employer body: `{"name":"Example employer","cityId":"<UUID>","area":"Example area","phone":"9000000001","description":"Example employer description"}`. Verification body: `{"decision":"APPROVED","note":"Optional note"}` or REJECTED with required note. Pending/rejected profile can be resubmitted; approved identity changes require administrative review. Approval grants EMPLOYER.
+
+### Employer vacancies and moderation
+
+| Method | Path | Authorization | Response |
+|---|---|---|---|
+| GET | /employer/jobs | approved employer | own paginated vacancies |
+| POST | /employer/jobs | approved employer | 201 vacancy draft |
+| PUT | /employer/jobs/{id} | approved owner | saved draft |
+| POST | /employer/jobs/{id}/submit | approved owner | pending moderation |
+| POST | /employer/jobs/{id}/close | approved owner | closed vacancy |
+| GET | /admin/jobs | admin | paginated queue, optional status |
+| POST | /admin/jobs/{id}/moderation | admin, not owner | moderated vacancy |
+| GET | /admin/employment/summary | admin | pending/approved employers, pending/published-status jobs, application/hire counts |
+
+Vacancy body: `{"title":"Example position","category":"Retail","area":"Example area","description":"Example duties","requirements":"Example requirements","employmentType":"FULL_TIME","vacancies":2,"salaryMin":10000,"salaryMax":15000,"applyBy":"YYYY-MM-DD"}`. Deadline must be today through 180 days ahead in Asia/Kolkata. Vacancies 1–100. Salary bounds monthly INR, both omitted/null or both nonnegative ascending with at most two decimal places. No inferred salary. Job status DRAFT → PENDING → PUBLISHED or REJECTED; rejected may be edited to draft and resubmitted; owner may close draft/pending/rejected/published jobs. Admin body `{"decision":"PUBLISH","note":"Optional note"}`, REJECT or REMOVE (note required). REMOVE only for published job. Closed and removed are terminal. Published status does not imply a currently open listing: expired, filled, unapproved/inactive-employer jobs are excluded. Managed DTO contains job, status, reviewNote, applicationCount; admin summary publishedJobs counts persisted PUBLISHED status.
+
+### Applications
+
+| Method | Path | Authorization | Response |
+|---|---|---|---|
+| POST | /jobs/{id}/applications | bearer with seeker profile, not employer owner | 201 application |
+| GET | /job-applications | bearer | own applications |
+| GET | /job-applications/{id} | candidate or corresponding employer | application + history |
+| GET | /employer/jobs/{id}/applications | approved job owner | paginated consented candidates |
+| POST | /job-applications/{id}/status | application party | updated application |
+
+Apply body `{"coverNote":"Optional, up to 1000 characters","consent":true}`. Explicit true required. Unique (job, seeker); same normalized cover note returns same application, differing retry returns 409; no repeat application even after withdrawal. Eligibility: job published, approved active employer, deadline inclusive, unfilled position, private profile exists, not own employer. Candidate snapshot contains name, phone, cityName, skills, education, experienceYears and summary; profile edits never change previous applications. Application DTO includes id/jobId/jobTitle/employerName/jobStatus/status/candidate/coverNote/createdAt/history. Only respective candidate and employer can read it; administrators see aggregate counts, not candidate records. Withdrawn employer view has null candidate and coverNote; candidate retains snapshot. Prior disclosure cannot be revoked.
+
+Status body `{"status":"SHORTLISTED"}`. Employer APPLIED → SHORTLISTED → INTERVIEW or HIRED; INTERVIEW → HIRED; any active application may be rejected. Candidate may WITHDRAWN from any active state. HIRED/REJECTED/WITHDRAWN terminal; same-state retry does not add history. Vacancy row is locked before application row; existing applications can continue on closed/expired jobs, but removed jobs freeze recruitment except rejection or withdrawal. HIRED cannot exceed vacancy limit. Application history and notification are transactional; no job contact or candidate info in inbox text. Approval alerts are opt-in, city/category matched, globally preference-aware and duplicate-safe. All list endpoints default page 0 and size 20, max 100.
