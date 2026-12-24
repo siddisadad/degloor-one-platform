@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import in.degloorone.platform.business.BusinessService;
 import in.degloorone.platform.delivery.DeliveryZones;
 import in.degloorone.platform.payment.PaymentSandbox;
+import in.degloorone.platform.notifications.NotificationService;
 import in.degloorone.platform.marketplace.MarketplaceController.*;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -26,8 +27,8 @@ import org.springframework.web.server.ResponseStatusException;
 public class MarketplaceService {
     private final JdbcTemplate db;
     private final ObjectMapper json;
-    private final DeliveryZones zones;private final PaymentSandbox sandbox;
-    public MarketplaceService(JdbcTemplate db,ObjectMapper json,DeliveryZones zones,PaymentSandbox sandbox) { this.db=db;this.json=json;this.zones=zones;this.sandbox=sandbox; }
+    private final DeliveryZones zones;private final PaymentSandbox sandbox;private final NotificationService notifications;
+    public MarketplaceService(JdbcTemplate db,ObjectMapper json,DeliveryZones zones,PaymentSandbox sandbox,NotificationService notifications) { this.db=db;this.json=json;this.zones=zones;this.sandbox=sandbox;this.notifications=notifications; }
 
     public record CartItem(UUID id,UUID productId,UUID businessId,String businessName,String name,String variantLabel,
                            BigDecimal unitPrice,int quantity,boolean available) {}
@@ -173,7 +174,7 @@ public class MarketplaceService {
             db.update("INSERT INTO deliveries(id,order_id,zone_id,zone_name,status) VALUES (?,?,?,?,'CREATED')",delivery,order,zone.id(),zone.name());
             db.update("INSERT INTO delivery_status_history(id,delivery_id,actor_id,event) VALUES (?,?,?,'CREATED')",UUID.randomUUID(),delivery,user);
         }
-        history(order,user,Status.PLACED);
+        history(order,user,Status.PLACED);notifications.order(order,"CREATED");
         db.update("DELETE FROM cart_items WHERE user_id=?",user);
         db.update("UPDATE carts SET updated_at=now() WHERE user_id=?",user);
         return detail(order);
@@ -254,7 +255,7 @@ public class MarketplaceService {
                 (r,n)->new Object[]{r.getObject(1,UUID.class),r.getObject(2,UUID.class)},id);
             for(var delivery:deliveries){
                 db.update("UPDATE deliveries SET status='CANCELLED',updated_at=now() WHERE id=?",delivery[0]);
-                db.update("INSERT INTO delivery_status_history(id,delivery_id,actor_id,event,partner_id) VALUES (?,?,?,'CANCELLED',?)",UUID.randomUUID(),delivery[0],actor,delivery[1]);
+                UUID event=UUID.randomUUID();db.update("INSERT INTO delivery_status_history(id,delivery_id,actor_id,event,partner_id) VALUES (?,?,?,'CANCELLED',?)",event,delivery[0],actor,delivery[1]);notifications.delivery((UUID)delivery[0],event,"CANCELLED",(UUID)delivery[1]);
             }
             // Restore exactly the stock reserved at checkout, once, in the same transaction.
             List<Map.Entry<UUID,Integer>> reserved=db.query("SELECT product_id,quantity FROM order_items WHERE order_id=? AND reserved_stock ORDER BY product_id",(r,n)->Map.entry(r.getObject(1,UUID.class),r.getInt(2)),id);
@@ -267,7 +268,7 @@ public class MarketplaceService {
             db.update("UPDATE payments SET status='COLLECTED',collected_at=now(),updated_at=now() WHERE order_id=? AND status='PENDING' AND method<>'UPI_SANDBOX'",id);
         }
         db.update("UPDATE orders SET status=?,updated_at=now() WHERE id=?",status.name(),id);
-        history(id,actor,status);
+        history(id,actor,status);notifications.order(id,status.name());
     }
     private void history(UUID id,UUID actor,Status status){
         db.update("INSERT INTO order_status_history(id,order_id,actor_id,status) VALUES (?,?,?,?)",UUID.randomUUID(),id,actor,status.name());

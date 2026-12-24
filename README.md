@@ -1,7 +1,7 @@
 # DEGLOOR ONE
 **Everything Local. One App.** — Deshmukh Technologies LLP
 
-Single product monorepo, based on the twenty DEGLOOR ONE v1.0 specification documents. This is development increment 0.4.0, not a production release.
+Single product monorepo, based on the twenty DEGLOOR ONE v1.0 specification documents. This is development increment 0.5.0, not a production release.
 
 ## Start developing
 
@@ -62,6 +62,17 @@ Leave `APP_PAYMENT_SANDBOX_ENABLED=false` unless testing. To test, set it to `tr
 
 For platform delivery, use **Operations → Delivery zones** to configure a synthetic test PIN and fee; approve a synthetic delivery partner, have that user go available, then place a platform order. A buyer's address must match an active configured PIN and the business city. Business-delivery and pickup continue without a separately calculated delivery fee. Paid sandbox cancellation is blocked pending refunds; unpaid orders can be cancelled according to the lifecycle. No tax, live GPS, distance calculation or actual delivery/payment service is involved.
 
+## New in v0.5.0 — Local services, reviews and support
+
+- Discover verified service providers by city, service category, availability, minimum displayed rating and query. Seeded categories are generic service types, not real provider data; admin can maintain them in **Operations → Services & support**.
+- Authenticated customers may register one provider profile with multiple categories and private contact number; admin approves/rejects, approved providers toggle availability and receive scheduled requests. Exact addresses are private until provider acceptance and hidden from the provider after terminal states.
+- Request an appointment using a same-city saved address, preferred start in IST and duration (30–240 minutes). A provider accepts/declines, starts the work and marks it finished; the customer confirms completion. Transactional acceptance rejects overlapping accepted appointments. This is a booking request, not a live appointment guarantee, dispatch or service payment.
+- Completed orders and customer-confirmed services are eligible for one verified review each. Public ratings expose no order, customer or service-request identifiers; users can report a review and administrators can keep or hide it with an audited note. Hidden reviews are excluded from public counts and ratings.
+- Durable, private in-app notifications for new marketplace, payment, delivery, service, verification, review and complaint events; unread count, read/mark-all and an opt-out preference for future notifications. No external channels are connected.
+- Private general/order/service-linked support tickets with admin response and status history; linked tickets require transaction membership. Operations shows service counts, provider verification, review reports and complaints.
+
+V5 is additive and preserves V1–V4 data. Use only synthetic local test accounts and addresses. Service prices, payment, refunds, mandatory KYC, real dispatch, push/SMS/email, advanced availability calendars and production moderation/retention are future work.
+
 ## Repository structure
 
 ```
@@ -80,4 +91,4 @@ compose.yaml            local PostgreSQL + API + web environment
 
 See [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) and [docs/API.md](docs/API.md). Run `mvn -f backend/pom.xml verify` and `cd web && npm test && npm run build`. Against a disposable running stack, export `APP_ADMIN_EMAIL` and `APP_ADMIN_PASSWORD` from your local `.env` safely, then `python3 scripts/smoke.py`. The smoke test deliberately creates test users and listings; do not run against a live environment. CI does these checks automatically once GitHub Actions executes.
 
-This development increment implements cart, orders, manual cash recording, the opt-in local payment sandbox, and platform delivery coordination. No live online payment processing, live courier service, refunds, service booking, jobs or reviews are implemented. Do not deploy it publicly. Before a pilot, implement rate limits, account recovery/email verification, secure client token persistence, admin MFA, session cleanup, telemetry, privacy policy, TLS, dependency scanning, and security/load testing. See the documentation for details.
+This development increment implements cart, orders, manual cash recording, the opt-in local payment sandbox, platform delivery coordination, local service requests, verified reviews, in-app notifications and support. No live online payment processing, live courier service, refunds, service payments, jobs or external notification channels are implemented. Do not deploy it publicly. Before a pilot, implement rate limits, account recovery/email verification, secure client token persistence, admin MFA, session cleanup, telemetry, privacy policy, TLS, dependency scanning, and security/load testing. See the documentation for details.

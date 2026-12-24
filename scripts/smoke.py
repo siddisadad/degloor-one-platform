@@ -3,6 +3,7 @@
 import json, os, time, urllib.request, urllib.error, uuid, struct, zlib, hmac, hashlib
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
+from datetime import datetime,timezone,timedelta
 print_lock=Lock()
 def passed(message):
     with print_lock: print(message,flush=True)
@@ -395,6 +396,192 @@ done=progress(ndid,'DELIVERED',not sandbox_enabled)
 assert done['summary']['status']=='DELIVERED' and done['summary']['paymentStatus']==('SUCCESS' if sandbox_enabled else 'COLLECTED')
 assert any(x['id']==ndid for x in call('/admin/deliveries?status=DELIVERED',token=admin))
 call('/admin/deliveries',token=other,expected=403)
+# v0.5 Local services, completion-linked reviews, notifications and support.
+cats=call('/services/categories');assert len(cats)>=6
+seed=cats[0]['id']
+custom_name='Smoke skill '+nonce
+cat=call('/admin/service-categories','POST',{'name':custom_name,'description':'Synthetic category','active':True},admin,201)
+cat_id=cat['id']
+call('/admin/service-categories','POST',{'name':custom_name.lower(),'active':True},admin,409)
+call('/admin/service-categories','POST',{'name':'Unauthorized '+nonce,'active':True},other,403)
+call('/admin/service-categories/'+cat_id,'PUT',{'name':custom_name,'description':'Synthetic category','active':False},admin)
+assert all(c['id']!=cat_id for c in call('/services/categories'))
+assert any(c['id']==cat_id for c in call('/admin/service-categories',token=admin))
+provider_account=create_customer('service-provider');pt=provider_account['accessToken']
+provider_user=provider_account['user']['id']
+profile={'name':'Smoke service '+nonce,'cityId':city,'area':'Fixture service area','phone':'9000000000','description':'Synthetic service provider','categoryIds':[cat_id,seed]}
+call('/services/me',expected=401)
+call('/services/me',token=pt,expected=404)
+call('/services/me','PUT',profile,pt,400)
+call('/admin/service-categories/'+cat_id,'PUT',{'name':custom_name,'description':'Synthetic category','active':True},admin)
+call('/services/me','PUT',{**profile,'categoryIds':[seed,seed]},pt,400)
+call('/services/me','PUT',{**profile,'phone':'123'},pt,400)
+provider=call('/services/me','PUT',profile,pt);provid=provider['id']
+assert provider['status']=='PENDING' and not provider['available']
+call('/services/providers/'+provid,expected=404)
+assert not call('/services/providers?q='+nonce)
+call('/services/me/availability','PUT',{'available':True},pt,403)
+call('/admin/service-providers/'+provid+'/verification','POST',{'decision':'APPROVED'},pt,403)
+call('/admin/service-providers/'+provid+'/verification','POST',{'decision':'REJECTED'},admin,400)
+call('/admin/service-providers/'+provid+'/verification','POST',{'decision':'REJECTED','note':'Synthetic review'},admin)
+call('/services/me','PUT',profile,pt)
+call('/admin/service-providers/'+provid+'/verification','POST',{'decision':'APPROVED'},admin)
+assert 'SERVICE_PROVIDER' in call('/users/me',token=pt)['roles']
+assert call('/services/me/availability','PUT',{'available':True},pt)['available']
+pub=call('/services/providers/'+provid)
+assert pub['id']==provid and len(pub['categories'])==2 and 'phone' not in pub and 'userId' not in pub and pub['reviewCount']==0
+call('/services/me','PUT',profile,pt,409)
+assert any(x['id']==provid for x in call('/services/providers?q='+nonce+'&categoryId='+cat_id+'&availableOnly=true'))
+assert not call('/services/providers?q='+nonce+'&minRating=4')
+call('/services/providers?minRating=6',expected=400)
+service_search=call('/search?type=service&q='+nonce);assert not service_search['businesses'] and not service_search['products'] and any(x['id']==provid for x in service_search['services'])
+assert any(x['id']==provid for x in call('/search?q='+nonce)['services'])
+assert any(x['id']==provid for x in call('/admin/service-providers?status=APPROVED',token=admin))
+
+# Booking eligibility, privacy, exact retries, actor transitions and scheduling.
+service_addr=call('/users/me/addresses','POST',{**a,'label':'Service booking','line1':'Synthetic service destination'},other,201)['id']
+third_addr=call('/users/me/addresses','POST',a,third,201)['id']
+own_provider_addr=call('/users/me/addresses','POST',a,pt,201)['id']
+start=datetime.now(timezone.utc)+timedelta(minutes=60)
+def booking(address=service_addr,when=start,category=cat_id):
+    return {'idempotencyKey':str(uuid.uuid4()),'providerId':provid,'categoryId':category,'addressId':address,'details':'Synthetic repair request','scheduledStart':when.isoformat(),'durationMinutes':60}
+call('/service-requests','POST',booking(seller_address['id']),other,400)
+call('/service-requests','POST',booking(when=datetime.now(timezone.utc)-timedelta(minutes=2)),other,400)
+call('/service-requests','POST',booking(when=datetime.now(timezone.utc)+timedelta(days=91)),other,400)
+call('/service-requests','POST',booking(own_provider_addr),pt,409)
+call('/services/me/availability','PUT',{'available':False},pt)
+call('/service-requests','POST',booking(),other,409)
+call('/services/me/availability','PUT',{'available':True},pt)
+call('/admin/service-categories/'+cat_id,'PUT',{'name':custom_name,'active':False},admin)
+call('/service-requests','POST',booking(),other,409)
+call('/admin/service-categories/'+cat_id,'PUT',{'name':custom_name,'active':True},admin)
+breq=booking()
+with ThreadPoolExecutor(max_workers=2) as pool:
+    results=[f.result() for f in [pool.submit(call,'/service-requests','POST',breq,other,201),pool.submit(call,'/service-requests','POST',breq,other,201)]]
+req=results[0];sid=req['summary']['id'];assert results[1]['summary']['id']==sid and req['address']['line1']=='Synthetic service destination'
+assert call('/service-requests','POST',breq,other,201)['summary']['id']==sid
+call('/service-requests','POST',{**breq,'details':'Modified'},other,409)
+assert call('/service-requests/'+sid,token=pt)['address'] is None
+call('/service-requests/'+sid,token=third,expected=404)
+assert any(r['id']==sid for r in call('/service-requests',token=other))
+assert any(r['id']==sid for r in call('/services/me/requests',token=pt))
+call('/services/me/requests',token=third,expected=404)
+def svc_status(id,status,auth=pt,expected=200):
+    return call('/service-requests/'+id+'/status','POST',{'status':status},auth,expected)
+svc_status(sid,'ACCEPTED',other,409)
+svc_status(sid,'ACCEPTED',third,404)
+svc_status(sid,'IN_PROGRESS',pt,409)
+call('/reviews','POST',{'serviceRequestId':sid,'rating':5,'comment':'Too early'},other,409)
+assert svc_status(sid,'ACCEPTED')['address']['line1']=='Synthetic service destination'
+assert len(svc_status(sid,'ACCEPTED')['history'])==2
+call('/users/me/addresses/'+service_addr,'PUT',{**a,'label':'Updated service address','line1':'Different address'},other)
+assert call('/service-requests/'+sid,token=pt)['address']['line1']=='Synthetic service destination'
+overlap=call('/service-requests','POST',booking(third_addr),third,201)['summary']['id']
+svc_status(overlap,'ACCEPTED',pt,409)
+svc_status(overlap,'DECLINED')
+svc_status(sid,'IN_PROGRESS')
+svc_status(sid,'COMPLETED',pt,409)
+svc_status(sid,'CANCELLED',other,409)
+svc_status(sid,'AWAITING_CONFIRMATION')
+assert svc_status(sid,'COMPLETED',other)['summary']['status']=='COMPLETED'
+assert len(svc_status(sid,'COMPLETED',other)['history'])==5
+assert call('/service-requests/'+sid,token=pt)['address'] is None
+assert call('/service-requests/'+sid,token=other)['address']['line1']=='Synthetic service destination'
+assert any(x['id']==sid for x in call('/admin/service-requests?status=COMPLETED',token=admin))
+call('/admin/service-requests',token=other,expected=403)
+
+# Simultaneous acceptance of two overlapping requests for one provider: only one succeeds.
+later=start+timedelta(hours=3)
+ra=call('/service-requests','POST',booking(when=later),other,201)['summary']['id']
+rb=call('/service-requests','POST',booking(third_addr,when=later),third,201)['summary']['id']
+with ThreadPoolExecutor(max_workers=2) as pool:
+    results=[f.result() for f in [pool.submit(svc_status,ra,'ACCEPTED',pt,(200,409)),pool.submit(svc_status,rb,'ACCEPTED',pt,(200,409))]]
+assert sorted(status for status,_ in results)==[200,409]
+winner=ra if results[0][0]==200 else rb
+loser=rb if winner==ra else ra
+svc_status(winner,'CANCELLED',other if winner==ra else third)
+svc_status(loser,'DECLINED',pt)
+# Customer cancels requested booking; provider cannot later accept.
+cx=call('/service-requests','POST',booking(when=later),other,201)['summary']['id']
+svc_status(cx,'CANCELLED',other);svc_status(cx,'ACCEPTED',pt,409)
+
+# Reviews derive the target and verify completion/ownership, never trust client target IDs.
+call('/reviews','POST',{'orderId':oid,'rating':4,'comment':'Cancelled order'},other,409)
+call('/reviews','POST',{'orderId':poid,'rating':4},third,404)
+call('/reviews','POST',{'orderId':poid,'serviceRequestId':sid,'rating':4},other,400)
+call('/reviews','POST',{'serviceRequestId':sid,'rating':6},other,400)
+review=call('/reviews','POST',{'serviceRequestId':sid,'rating':5,'comment':'Synthetic service experience'},other,201)
+rid=review['id'];assert call('/reviews','POST',{'serviceRequestId':sid,'rating':5,'comment':'Synthetic service experience'},other,201)['id']==rid
+call('/reviews','POST',{'serviceRequestId':sid,'rating':4,'comment':'Different rating'},other,409)
+assert call('/reviews/mine?serviceRequestId='+sid,token=other)['id']==rid
+call('/reviews/mine?serviceRequestId='+sid,token=third,expected=404)
+published=call('/services/providers/'+provid+'/reviews')
+assert published['averageRating']==5 and published['reviewCount']==1 and 'customerId' not in published['items'][0] and 'serviceRequestId' not in published['items'][0]
+assert any(x['id']==provid and x['reviewCount']==1 for x in call('/services/providers?q='+nonce+'&minRating=4.5'))
+br=call('/reviews','POST',{'orderId':poid,'rating':4,'comment':'Synthetic order experience'},other,201)
+assert call('/businesses/'+bid+'/reviews')['averageRating']==4
+call('/reviews/'+rid+'/reports','POST',{'reason':'Cannot report own review'},other,409)
+report=call('/reviews/'+rid+'/reports','POST',{'reason':'Synthetic moderation report'},third,201)
+assert call('/reviews/'+rid+'/reports','POST',{'reason':'Synthetic moderation report'},third,201)['id']==report['id']
+call('/reviews/'+rid+'/reports','POST',{'reason':'Different report'},third,409)
+call('/reviews/'+rid+'/reports','POST',{'reason':'Synthetic second report'},token,201)
+call('/admin/reviews/reported',token=third,expected=403)
+assert any(r['id']==rid and r['openReports']==2 for r in call('/admin/reviews/reported',token=admin))
+call('/admin/reviews/'+rid+'/moderate','POST',{'decision':'HIDE','note':'Synthetic moderation'},third,403)
+hide=call('/admin/reviews/'+rid+'/moderate','POST',{'decision':'HIDE','note':'Synthetic moderation'},admin)
+assert hide['review']['status']=='HIDDEN' and hide['review']['openReports']==0 and len(hide['history'])==1
+assert len(call('/admin/reviews/'+rid+'/moderate','POST',{'decision':'HIDE','note':'Synthetic moderation'},admin)['history'])==1
+assert call('/services/providers/'+provid+'/reviews')['reviewCount']==0
+assert not call('/services/providers?q='+nonce+'&minRating=4.5')
+call('/reviews/'+rid+'/reports','POST',{'reason':'Hidden review'},ct1,404)
+call('/reviews/'+br['id']+'/reports','POST',{'reason':'Synthetic report'},third,201)
+assert call('/admin/reviews/'+br['id']+'/moderate','POST',{'decision':'KEEP','note':'Synthetic policy decision'},admin)['review']['status']=='PUBLISHED'
+assert call('/businesses/'+bid+'/reviews')['reviewCount']==1
+
+# Notifications are authenticated, deduplicated, preference-aware and retain prior history.
+inbox=call('/notifications?size=100',token=other)
+assert 'ORDER_CREATED' in {x['eventType'] for x in inbox['items']} and 'SERVICE_COMPLETED' in {x['eventType'] for x in inbox['items']}
+assert 'DELIVERY_DELIVERED' in {x['eventType'] for x in inbox['items']}
+if sandbox_enabled:assert 'PAYMENT_SUCCESS' in {x['eventType'] for x in inbox['items']}
+assert len([x for x in inbox['items'] if x['entityId']==sid and x['eventType']=='SERVICE_COMPLETED'])==1
+nid=inbox['items'][0]['id']
+call('/notifications/'+nid+'/read','PUT',token=third,expected=404)
+first_read=call('/notifications/'+nid+'/read','PUT',token=other)
+assert call('/notifications/'+nid+'/read','PUT',token=other)['readAt']==first_read['readAt']
+call('/notifications/read-all','PUT',token=other,expected=204)
+assert call('/notifications?unread=true',token=other)['unreadCount']==0
+assert call('/notifications/preferences',token=pt)['inAppEnabled']
+call('/notifications/preferences','PUT',{'inAppEnabled':False},pt)
+silent=call('/service-requests','POST',booking(when=later),other,201)['summary']['id']
+assert not any(n['entityId']==silent for n in call('/notifications?size=100',token=pt)['items'])
+call('/notifications/preferences','PUT',{'inAppEnabled':True},pt)
+svc_status(silent,'DECLINED')
+assert len([n for n in call('/notifications?size=100',token=pt)['items'] if n['entityId']==silent])==1
+
+# Private complaint/support queue and auditable replies.
+complaint={'idempotencyKey':str(uuid.uuid4()),'serviceRequestId':sid,'subject':'Synthetic support '+nonce,'description':'Synthetic support ticket; no personal information'}
+call('/complaints','POST',complaint,third,404)
+call('/complaints','POST',{**complaint,'orderId':poid},other,400)
+ticket=call('/complaints','POST',complaint,other,201);tid=ticket['summary']['id']
+assert call('/complaints','POST',complaint,other,201)['summary']['id']==tid
+call('/complaints','POST',{**complaint,'description':'Changed'},other,409)
+call('/complaints/'+tid,token=pt,expected=404)
+call('/complaints/'+tid,token=third,expected=404)
+assert any(t['id']==tid for t in call('/complaints',token=other))
+call('/admin/complaints',token=other,expected=403)
+assert any(t['id']==tid for t in call('/admin/complaints?status=OPEN',token=admin))
+call('/admin/complaints/'+tid+'/status','POST',{'status':'IN_REVIEW','response':'Synthetic review response'},other,403)
+call('/admin/complaints/'+tid+'/status','POST',{'status':'IN_REVIEW','response':'Synthetic review response'},admin)
+resolved=call('/admin/complaints/'+tid+'/status','POST',{'status':'RESOLVED','response':'Synthetic resolution'},admin)
+assert len(resolved['history'])==3
+assert len(call('/admin/complaints/'+tid+'/status','POST',{'status':'RESOLVED','response':'Synthetic resolution'},admin)['history'])==3
+call('/admin/complaints/'+tid+'/status','POST',{'status':'OPEN','response':'Invalid reopen'},admin,409)
+assert call('/complaints/'+tid,token=other)['history'][-1]['response']=='Synthetic resolution'
+assert any(n['entityId']==tid and n['eventType']=='COMPLAINT_RESOLVED' for n in call('/notifications?size=100',token=other)['items'])
+general=call('/complaints','POST',{'idempotencyKey':str(uuid.uuid4()),'subject':'General fixture','description':'No linked transaction'},third,201)
+assert general['summary']['orderId'] is None and general['summary']['serviceRequestId'] is None
+stats=call('/admin/community/summary',token=admin);assert stats['approvedProviders']>=1 and stats['completedServices']>=1 and stats['openComplaints']>=1
+call('/admin/community/summary',token=other,expected=403)
 new=call('/auth/refresh','POST',{'refreshToken':owner['refreshToken']});call('/users/me',token=token,expected=401)
 call('/auth/refresh','POST',{'refreshToken':owner['refreshToken']},expected=401)
 call('/auth/logout','POST',token=new['accessToken'],expected=204);call('/users/me',token=new['accessToken'],expected=401)

@@ -1,5 +1,6 @@
 package in.degloorone.platform.business;
 import java.sql.*;
+import in.degloorone.platform.notifications.NotificationService;
 import java.util.*;
 import org.springframework.jdbc.core.*;
 import org.springframework.stereotype.Service;
@@ -8,8 +9,8 @@ import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
 @Service
 public class BusinessService {
-    private final JdbcTemplate db;
-    public BusinessService(JdbcTemplate db){this.db=db;}
+    private final JdbcTemplate db;private final NotificationService notifications;
+    public BusinessService(JdbcTemplate db,NotificationService notifications){this.db=db;this.notifications=notifications;}
     public enum Decision { APPROVED, REJECTED, CHANGES_REQUESTED }
     public record City(UUID id,String name,String state,String country){}
     public record PublicBusiness(UUID id,UUID cityId,String name,String category,String area,String address,String description,boolean verified,String publicPhone,String openingHours){}
@@ -35,7 +36,7 @@ public class BusinessService {
         if(count==0)throw new ResponseStatusException(HttpStatus.CONFLICT,"Business is not eligible for this review");
         OwnBusiness business=byId(id);
         if(r.decision()==Decision.APPROVED)db.update("INSERT INTO user_roles(user_id,role_name) VALUES (?,'BUSINESS_OWNER') ON CONFLICT DO NOTHING",business.ownerId());
-        db.update("INSERT INTO audit_logs(id,actor_id,action,entity_id,details) VALUES (?,?,?,?,?)",UUID.randomUUID(),actor,"BUSINESS_VERIFICATION",id,r.decision().name());return business;
+        db.update("INSERT INTO audit_logs(id,actor_id,action,entity_id,details) VALUES (?,?,?,?,?)",UUID.randomUUID(),actor,"BUSINESS_VERIFICATION",id,r.decision().name());notifications.emit(business.ownerId(),"business-verification:"+UUID.randomUUID(),"BUSINESS_VERIFICATION","Business verification update","Your business application was reviewed.","BUSINESS",id);return business;
     }
     @Transactional public OwnBusiness updatePublicProfile(UUID user,UUID id,BusinessController.PublicProfile r){
         String phone=r.publicPhone()==null||r.publicPhone().isBlank()?null:r.publicPhone();

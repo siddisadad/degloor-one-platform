@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import in.degloorone.platform.business.BusinessService;
 import in.degloorone.platform.marketplace.MarketplaceService;
+import in.degloorone.platform.notifications.NotificationService;
 import in.degloorone.platform.delivery.DeliveryController.*;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
@@ -18,8 +19,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class DeliveryService {
-    private final JdbcTemplate db;private final ObjectMapper json;private final MarketplaceService market;
-    public DeliveryService(JdbcTemplate db,ObjectMapper json,MarketplaceService market){this.db=db;this.json=json;this.market=market;}
+    private final JdbcTemplate db;private final ObjectMapper json;private final MarketplaceService market;private final NotificationService notifications;
+    public DeliveryService(JdbcTemplate db,ObjectMapper json,MarketplaceService market,NotificationService notifications){this.db=db;this.json=json;this.market=market;this.notifications=notifications;}
     public record Partner(UUID userId,String displayName,UUID cityId,String cityName,String phone,String vehicle,String status,boolean available,String reviewNote){}
     public record Summary(UUID id,UUID orderId,String businessName,String zoneName,String status,UUID partnerId,String partnerName,String orderStatus,String paymentMethod,String paymentStatus,BigDecimal total,OffsetDateTime createdAt){}
     public record History(String event,OffsetDateTime at){}
@@ -46,7 +47,7 @@ public class DeliveryService {
         if(body.decision()==ReviewDecision.REJECTED&&(body.note()==null||body.note().isBlank()))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Rejection requires a note");
         if(db.update("UPDATE delivery_partners SET status=?,available=false,review_note=?,updated_at=now() WHERE user_id=? AND status='PENDING'",body.decision().name(),body.note(),id)!=1)throw conflict("Profile is not pending review");
         if(body.decision()==ReviewDecision.APPROVED)db.update("INSERT INTO user_roles(user_id,role_name) VALUES (?,'DELIVERY_PARTNER') ON CONFLICT DO NOTHING",id);
-        audit(actor,"DELIVERY_PARTNER_VERIFICATION",id,body.decision().name());return profile(id);
+        audit(actor,"DELIVERY_PARTNER_VERIFICATION",id,body.decision().name());notifications.emit(id,"delivery-verification:"+UUID.randomUUID(),"DELIVERY_VERIFICATION","Delivery profile reviewed","Your delivery partner application was reviewed.","DELIVERY_PARTNER",id);return profile(id);
     }
     @Transactional public Partner available(UUID user,boolean available){
         if(db.update("UPDATE delivery_partners SET available=?,updated_at=now() WHERE user_id=? AND status='APPROVED'",available,user)!=1)throw denied();
@@ -120,5 +121,5 @@ public class DeliveryService {
         }
         return new Detail(summary,snapshot,pickup,db.query("SELECT event,created_at FROM delivery_status_history WHERE delivery_id=? ORDER BY created_at,id",(r,n)->new History(r.getString(1),r.getObject(2,OffsetDateTime.class)),id));
     }
-    private void history(UUID id,UUID actor,String event,UUID partner){db.update("INSERT INTO delivery_status_history(id,delivery_id,actor_id,event,partner_id) VALUES (?,?,?,?,?)",UUID.randomUUID(),id,actor,event,partner);}
+    private void history(UUID id,UUID actor,String event,UUID partner){UUID key=UUID.randomUUID();db.update("INSERT INTO delivery_status_history(id,delivery_id,actor_id,event,partner_id) VALUES (?,?,?,?,?)",key,id,actor,event,partner);notifications.delivery(id,key,event,partner);}
 }

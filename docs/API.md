@@ -1,4 +1,4 @@
-# API contract — development increment 0.4.0
+# API contract — development increment 0.5.0
 
 Base `/api/v1`. JSON. Successful authenticated calls use `Authorization: Bearer <accessToken>`; roles and ownership derive from server-side identity. Errors contain `code`, `message`, `traceId` (error occurrence ID; full correlation tracing pending), `fieldErrors`.
 
@@ -157,3 +157,92 @@ Payment state PENDING → SUCCESS or FAILED → new PENDING attempt; unpaid canc
 | POST | /deliveries/{id}/status | assigned verified partner | status PICKED_UP/IN_TRANSIT/DELIVERED; cashCollected boolean |
 
 Admin zone fee is ₹0–₹1000, exact India PIN format, city must exist. Partner phone uses 10-digit Indian mobile format; vehicle is descriptive text. Out-of-city and inactive-zone platform checkout is rejected; zone changes do not alter existing order snapshots. Assignment requires order accepted/preparing/ready and paid if prepaid. Partner must be available and have no other active assignment. Partner does not see delivery address before acceptance or after terminal delivery; order customer and owner can still view their own snapshot. Courier progresses ACCEPTED → PICKED_UP (seller order must be READY) → IN_TRANSIT → DELIVERED. Cash completion requires explicit true; prepaid completion requires false. Owner cannot manually dispatch or complete a platform order. Customer cancellation before seller acceptance or owner cancellation through READY (unpaid/cash only) cancels delivery and restores reserved stock. Declined courier no longer has access. No GPS/OTP, actual courier network, refund, failed/returned delivery/reassignment after acceptance, or external payment integration.
+
+## v0.5.0 services, reviews, notifications and complaints
+
+### Service provider discovery and verification
+
+| Method | Path | Authorization | Response |
+|---|---|---|---|
+| GET | /services/categories | public | active categories |
+| GET | /services/providers | public | approved providers, optional q, cityId, categoryId, availableOnly, minRating (0–5), page/size |
+| GET | /services/providers/{id} | public | approved provider with active category/active account |
+| GET | /services/me | bearer | own private profile or 404 |
+| PUT | /services/me | bearer, unapproved | profile submission/re-submission |
+| PUT | /services/me/availability | approved provider | available boolean |
+| GET | /admin/service-categories | admin | all categories |
+| POST | /admin/service-categories | admin | 201 category; name, description, active |
+| PUT | /admin/service-categories/{id} | admin | update category |
+| GET | /admin/service-providers | admin | paginated profiles; optional status |
+| POST | /admin/service-providers/{id}/verification | admin | decision APPROVED/REJECTED, note required on rejection |
+
+Profile request: `{"name":"Example service","cityId":"<city UUID>","area":"Example area","phone":"9000000000","description":"Example public description","categoryIds":["<active category UUID>"]}`. Select one to eight unique active categories. Verified identity cannot be overwritten by provider; use availability to accept new requests. Public responses include id/name/cityId/cityName/area/description/available/categories/averageRating/reviewCount, not user ID, phone or review note. Average of no ratings is 0 with count 0. /search supports type service; all now returns `services` as well as existing businesses/products.
+
+| Method | Path | Authorization | Response |
+|---|---|---|---|
+| POST | /service-requests | bearer customer | 201 scheduled request detail |
+| GET | /service-requests | bearer | own customer request summaries |
+| GET | /services/me/requests | approved provider | own incoming request summaries |
+| GET | /service-requests/{id} | customer or corresponding approved provider | scoped detail/history |
+| POST | /service-requests/{id}/status | customer or corresponding approved provider | updated request detail |
+| GET | /admin/service-requests | admin | paginated summaries; optional status, no full address |
+
+Booking body:
+
+```json
+{"idempotencyKey":"<UUID>","providerId":"<provider UUID>","categoryId":"<category UUID>","addressId":"<own saved address UUID>","details":"Synthetic description","scheduledStart":"<ISO 8601 timestamp with offset>","durationMinutes":60}
+```
+
+Start must be between 5 minutes and 90 days in future; duration 30–240 minutes; user must own same-city address; category must be active for an approved, available provider; self-booking rejected. Same key/same normalized request returns existing 201; conflicting key 409. Provider schedule checked at acceptance, overlapping accepted appointments 409. Summary contains ID, provider ID/name, category and customer names, area, scheduled start/end, status and createdAt. Detail is `{summary,details,address,history}`. Customer sees immutable order/request address; provider sees full address only during ACCEPTED/IN_PROGRESS/AWAITING_CONFIRMATION, not before acceptance or terminal states. Admin overview contains no exact address. Send `{"status":"ACCEPTED"}` for transition:
+
+| Actor | Current | Next |
+|---|---|---|
+| Provider | REQUESTED | ACCEPTED or DECLINED |
+| Customer | REQUESTED | CANCELLED |
+| Provider | ACCEPTED | IN_PROGRESS or CANCELLED |
+| Customer | ACCEPTED | CANCELLED |
+| Provider | IN_PROGRESS | AWAITING_CONFIRMATION |
+| Customer | AWAITING_CONFIRMATION | COMPLETED |
+
+Same valid status retry is safe; invalid actor/transition 409, unrelated IDs 404. Terminal requests are immutable. No financial amount, service payment or automatic calendar expiry.
+
+### Reviews & moderation
+
+| Method | Path | Authorization | Response |
+|---|---|---|---|
+| POST | /reviews | completed transaction's customer | 201 own review |
+| GET | /reviews/mine?orderId={id} or ?serviceRequestId={id} | customer owner | own review or 404 |
+| GET | /businesses/{id}/reviews | public | averageRating, reviewCount, paginated items |
+| GET | /services/providers/{id}/reviews | public | averageRating, reviewCount, paginated items |
+| POST | /reviews/{id}/reports | authenticated other user | 201 report |
+| GET | /admin/reviews/reported | admin | queue of reviews with unresolved reports |
+| GET | /admin/reviews/{id} | admin | review, private report reasons and moderation history |
+| POST | /admin/reviews/{id}/moderate | admin | KEEP/HIDE, required note, resolved report queue |
+
+Review creation `{"orderId":"<completed order UUID>","rating":5,"comment":"Example review"}` or use serviceRequestId instead (not both). The server derives business/provider from completed transaction. No self-review; one review per completed source. Identical repeat safe, changed duplicate 409. Public items contain id/rating/comment/createdAt only. Report body `{"reason":"Example reason"}`. Admin moderation `{"decision":"HIDE","note":"Policy decision"}`; HIDE excludes review from aggregate/list. KEEP resolves reports without hiding. No edit/appeal/automatic moderation. Do not include personal details in public comments.
+
+### In-app notifications and preferences
+
+| Method | Path | Authorization | Response |
+|---|---|---|---|
+| GET | /notifications | bearer | own items and unreadCount; unread boolean, page/size |
+| PUT | /notifications/{id}/read | owner | item with readAt, repeat safe |
+| PUT | /notifications/read-all | bearer | 204 mark all own messages read |
+| GET | /notifications/preferences | bearer | inAppEnabled |
+| PUT | /notifications/preferences | bearer | set inAppEnabled boolean |
+
+Transactional event key is deduplicated per recipient. Existing order, payment, delivery, verification, service, review and complaint flows produce generic in-app messages. Disabled preference suppresses future insertions; previous messages remain. No outbound channel. Other-user message IDs 404.
+
+### Complaints and monitoring
+
+| Method | Path | Authorization | Response |
+|---|---|---|---|
+| POST | /complaints | bearer, linked transaction party | 201 own ticket |
+| GET | /complaints | bearer | own paginated summaries |
+| GET | /complaints/{id} | reporter | ticket and history |
+| GET | /admin/complaints | admin | paginated queue, optional status |
+| GET | /admin/complaints/{id} | admin | ticket detail |
+| POST | /admin/complaints/{id}/status | admin, not reporter | response/status history |
+| GET | /admin/community/summary | admin | counts of verification/category/request/review/ticket state |
+
+Ticket body `{"idempotencyKey":"<UUID>","subject":"Example issue","description":"Synthetic ticket","serviceRequestId":"<own service UUID>"}`. orderId may replace serviceRequestId; omit both for general support. Never supply both. Linked transaction party is customer or corresponding business/service provider. Ticket remains private to reporter/admin, not counterparty. Same key exact retry safe; different data 409. Admin body `{"status":"IN_REVIEW","response":"We are reviewing the issue"}`, then RESOLVED with response. OPEN may also resolve directly; same state/response repeat safe; resolved terminal. Reporter sees admin response, not internal actor ID. No attachments/chat/appeal or automatic refund. All list endpoints page 0+, size 1–100 unless otherwise specified.

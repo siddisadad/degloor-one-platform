@@ -2,6 +2,7 @@ package in.degloorone.platform.payment;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import in.degloorone.platform.business.BusinessService;
+import in.degloorone.platform.notifications.NotificationService;
 import in.degloorone.platform.payment.PaymentController.Outcome;
 import java.math.BigDecimal;
 import java.security.MessageDigest;
@@ -17,8 +18,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class PaymentService {
-    private final JdbcTemplate db;private final PaymentSandbox sandbox;private final ObjectMapper json;
-    public PaymentService(JdbcTemplate db,PaymentSandbox sandbox,ObjectMapper json){this.db=db;this.sandbox=sandbox;this.json=json;}
+    private final JdbcTemplate db;private final PaymentSandbox sandbox;private final ObjectMapper json;private final NotificationService notifications;
+    public PaymentService(JdbcTemplate db,PaymentSandbox sandbox,ObjectMapper json,NotificationService notifications){this.db=db;this.sandbox=sandbox;this.json=json;this.notifications=notifications;}
     public record PaymentSummary(UUID orderId,String method,String status,BigDecimal amount,OffsetDateTime updatedAt){}
     public record Attempt(UUID id,UUID orderId,String provider,long amountMinor,String currency,String status,OffsetDateTime createdAt){}
     public record Transaction(UUID eventId,UUID attemptId,UUID providerReference,String outcome,long amountMinor,String currency,OffsetDateTime receivedAt){}
@@ -75,6 +76,7 @@ public class PaymentService {
         if(written!=1)throw conflict("Event or provider reference already recorded");
         db.update("UPDATE payment_attempts SET status=?,updated_at=now() WHERE id=?",event.outcome().name(),a.id());
         db.update("UPDATE payments SET status=?,collected_at=CASE WHEN ?='SUCCESS' THEN now() ELSE NULL END,updated_at=now() WHERE order_id=?",event.outcome().name(),event.outcome().name(),a.orderId());
+        notifications.emit(locked.customer(),"payment:"+event.eventId(),"PAYMENT_"+event.outcome(),"Sandbox payment update","Your local sandbox payment was "+event.outcome().name().toLowerCase(Locale.ROOT)+".","ORDER",a.orderId());
         return view(a.orderId());
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ) public PaymentView customer(UUID user,UUID order){

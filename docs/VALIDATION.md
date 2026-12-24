@@ -73,3 +73,23 @@ The twenty source specifications are unchanged. This is a marketplace developmen
 Browser smoke is optional: `scripts/browser_payment_delivery_smoke.cjs` uses Playwright and a disposable local stack with sandbox enabled, admin test credentials and the same variables as the v0.3 browser test. The validated run used the compiled React bundle served through a local same-origin test proxy with headless Chromium. Test inputs, PIN-zone policy, accounts, product, payment references and addresses were synthetic; no real payment pin/device, bank/provider account or delivery operation was used. The original twenty specifications are unchanged.
 
 The API tests run with the sandbox enabled in CI only; the application default remains disabled. The simulator is not an external payment-gateway sandbox. A selected provider, verified API contract, provider sandbox credentials supplied via a secret manager/environment, webhook endpoint configuration and reconciliation/refund design are still required. No production pilot: identity/KYC, expiry of abandoned attempts, dispatch exceptions/returns, OTP/live tracking, taxes, settlement/refunds, access/abuse hardening and performance validation remain pending.
+
+## Development increment 0.5.0 — Local services, reviews, notifications and support
+
+| Check | Result |
+|---|---|
+| Java 21 / Maven verify from fresh target | PASS — 8 unit tests, compilation and packaged 0.5.0-SNAPSHOT |
+| Existing V4 PostgreSQL 16.4 database | PASS — additive V5 migration; 440 HTTP checks and assertions with local payment simulation enabled |
+| Fresh PostgreSQL 16.4 database | PASS — V1 through V5 migrated; same 440 HTTP checks and assertions |
+| Default payment simulation disabled | PASS — 406 HTTP checks, including marketplace and community regressions |
+| React/Vite | PASS — Node test and production build |
+| Actual Chromium | PASS — provider application/admin approval/availability, discovery, scheduled customer request, provider progress and customer confirmation, verified review/report/moderation, private linked complaint/admin resolution and inbox read-all; no page errors |
+| Service booking and privacy | PASS — role and booking ownership isolation, idempotency, address snapshot and redaction, eligibility, legal status transitions, simultaneous overlapping acceptances produce one success and one conflict |
+| Review integrity | PASS — review eligibility after completion, one review per completed transaction, public aggregate, report deduplication, moderation keep/hide and removal of hidden review from public rating |
+| Notifications and support | PASS — recipient isolation, preference, read/unread, duplicate-safe events, linked complaint membership, private tickets and audited admin status transitions |
+| Hosted GitHub CI | Workflow configured; previous runs were blocked by account billing. Hosted results must be checked separately. |
+| Flutter, full Docker Compose, production security and load | Not validated; not a production launch |
+
+Run `python3 scripts/smoke.py` against a disposable API stack with a local bootstrap administrator. The optional `scripts/browser_services_smoke.cjs` uses Playwright, `WEB_BASE`, `APP_ADMIN_EMAIL`, `APP_ADMIN_PASSWORD`, and optional `PLAYWRIGHT_MODULE`, `CHROME_EXECUTABLE` and `CHROME_ARGS_JSON`. Validated in actual headless Chromium with the compiled React production bundle served through a local same-origin API proxy. Test accounts, provider names, addresses, appointment requests, reviews and complaints were synthetic; no real customer information, service fulfilment or payment was used.
+
+The original twenty specifications remain unchanged. Provider verification is manual, service requests are not priced or paid bookings, and notifications are in-app only. External identity verification, payments and refunds, rebooking/calendar policy, notification delivery infrastructure, production content moderation, abuse controls, privacy/retention, security and performance testing remain pending.

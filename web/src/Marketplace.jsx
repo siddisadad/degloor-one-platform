@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {api} from './api';
 import {SandboxPayment,DeliveryTracking} from './Operations';
+import {ReviewComposer} from './Community';
 
 const money=value=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(value);
 const human=value=>value.replaceAll('_',' ').toLowerCase().replace(/^./,c=>c.toUpperCase());
@@ -86,7 +87,7 @@ const nextActions=(status,fulfillment)=>{
     default:return [];
   }
 };
-function OrderDetail({order,owner,onAction,busy,token,onUpdated}){
+function OrderDetail({order,owner,onAction,busy,token,onUpdated,session,onSupport}){
   const s=order.summary,[cash,setCash]=useState(false);
   useEffect(()=>setCash(false),[s.id,s.status]);
   const prepaid=s.paymentMethod==='UPI_SANDBOX';
@@ -104,9 +105,11 @@ function OrderDetail({order,owner,onAction,busy,token,onUpdated}){
     <h4>Status history</h4><ol className="order-history">{order.history.map((h,i)=><li key={i}><strong>{human(h.status)}</strong><span>{timestamp(h.at)}</span></li>)}</ol>
     {actions.includes('COMPLETED')&&!prepaid&&<label className="check"><input type="checkbox" checked={cash} onChange={e=>setCash(e.target.checked)}/> Confirm the full cash amount was collected</label>}
     <div className="order-actions">{actions.map(action=><button key={action} className={action==='CANCELLED'?'outline':'primary'} disabled={busy||(action==='COMPLETED'&&!prepaid&&!cash)} onClick={()=>{if(action!=='CANCELLED'||window.confirm('Cancel this order?'))onAction(action,action==='COMPLETED'&&!prepaid&&cash)}}>{action==='CANCELLED'?'Cancel order':action==='COMPLETED'?'Complete order':human(action)}</button>)}</div>
+    {!owner&&s.status==='COMPLETED'&&<ReviewComposer session={session} orderId={s.id}/>}
+    {onSupport&&<button className="text-button" onClick={()=>onSupport({orderId:s.id})}>Get support for this order</button>}
   </section>;
 }
-export function Orders({session,business,initialOrderId}){
+export function Orders({session,business,initialOrderId,onSupport}){
   const token=session.accessToken,owner=Boolean(business),base=owner?'/businesses/'+business.id+'/orders':'/orders';
   const [orders,setOrders]=useState([]),[page,setPage]=useState(0),[selected,setSelected]=useState(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
   const load=()=>api(base+'?page='+page+'&size=20',{token}).then(setOrders);
@@ -121,7 +124,7 @@ export function Orders({session,business,initialOrderId}){
   return <div className={owner?'owner-orders':'orders-page'}><div className="section-title"><h2>{owner?'Business orders':'My orders'}</h2><button className="text-button" onClick={()=>{load().catch(e=>setMessage(e.message));if(selected)open(selected.summary.id)}}>Refresh</button></div>
     {!orders.length?<div className="empty">No orders on this page.</div>:<div className="order-list">{orders.map(s=><button key={s.id} className={'order-summary'+(selected?.summary.id===s.id?' selected':'')} onClick={()=>open(s.id)}><div><strong>{owner?s.customerName:s.businessName}</strong><small>{timestamp(s.createdAt)} · #{s.id.slice(0,8)}</small></div><div><strong>{money(s.total??s.subtotal)}</strong><span className="status">{human(s.status)}</span></div></button>)}</div>}
     <div className="order-actions"><button className="outline" disabled={page===0} onClick={()=>setPage(p=>p-1)}>Previous</button><span>Page {page+1}</span><button className="outline" disabled={orders.length<20} onClick={()=>setPage(p=>p+1)}>Next</button></div>
-    {selected&&<OrderDetail order={selected} owner={owner} onAction={action} busy={busy} token={token} onUpdated={async()=>{await open(selected.summary.id);await load()}}/>}
+    {selected&&<OrderDetail order={selected} owner={owner} onAction={action} busy={busy} token={token} session={session} onSupport={onSupport} onUpdated={async()=>{await open(selected.summary.id);await load()}}/>}
     {message&&<p role="alert" className="feedback">{message}</p>}
   </div>;
 }

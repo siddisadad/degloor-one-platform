@@ -35,7 +35,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST,"/api/v1/auth/register","/api/v1/auth/login","/api/v1/auth/refresh","/api/v1/payments/webhook").permitAll()
                 .requestMatchers("/api/v1/admin/**").hasAnyRole("ADMIN","SUPER_ADMIN")
                 .requestMatchers(HttpMethod.GET,"/api/v1/businesses/mine").authenticated()
-                .requestMatchers(HttpMethod.GET,"/api/v1/businesses","/api/v1/businesses/*","/api/v1/businesses/*/products","/api/v1/search","/api/v1/cities","/api/v1/products/*/image").permitAll()
+                .requestMatchers(HttpMethod.GET,"/api/v1/businesses","/api/v1/businesses/*","/api/v1/businesses/*/products","/api/v1/search","/api/v1/cities","/api/v1/products/*/image","/api/v1/businesses/*/reviews","/api/v1/services/categories","/api/v1/services/providers","/api/v1/services/providers/*","/api/v1/services/providers/*/reviews").permitAll()
                 .anyRequest().authenticated()).addFilterBefore(bearer,UsernamePasswordAuthenticationFilter.class).build();
     }
     @Bean CorsConfigurationSource cors(@Value("${app.cors-origin}") String origin){var c=new CorsConfiguration();c.setAllowedOrigins(List.of(origin));c.setAllowedMethods(List.of("GET","POST","PUT","DELETE","OPTIONS"));c.setAllowedHeaders(List.of("Authorization","Content-Type"));var source=new UrlBasedCorsConfigurationSource();source.registerCorsConfiguration("/api/**",c);return source;}
