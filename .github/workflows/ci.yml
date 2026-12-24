@@ -25,6 +25,7 @@ jobs:
       SPRING_DATASOURCE_PASSWORD: ci-only-password
       APP_ADMIN_EMAIL: admin@example.invalid
       APP_ADMIN_PASSWORD: ci-admin-only-password
+      APP_ADMIN_ROLE: SUPER_ADMIN
       APP_PAYMENT_SANDBOX_ENABLED: 'true'
       APP_PAYMENT_SANDBOX_SECRET: ci-only-sandbox-secret-not-for-production
     steps:
@@ -46,6 +47,20 @@ jobs:
           done
           curl -fsS http://localhost:8080/actuator/health
           python3 scripts/smoke.py
+      - name: Live authentication rate-limit test
+        env:
+          APP_RATE_LIMIT_AUTH_PER_MINUTE: '2'
+          API_BASE: http://localhost:8081/api/v1
+        run: |
+          java -jar backend/target/platform-api-*.jar --server.port=8081 > /tmp/degloor-rate-api.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" || true; cat /tmp/degloor-rate-api.log' EXIT
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://localhost:8081/actuator/health; then break; fi
+            sleep 2
+          done
+          curl -fsS http://localhost:8081/actuator/health
+          python3 scripts/rate_limit_smoke.py
   web:
     runs-on: ubuntu-latest
     defaults:

@@ -3,6 +3,7 @@ import {api} from './api';
 import {CommunityAdmin} from './Community';
 import {EmploymentAdmin} from './Jobs';
 import {GrowthAdmin} from './Growth';
+import {PlatformAdmin} from './PlatformAdmin';
 const money=v=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(v);
 const human=v=>v?.replaceAll('_',' ').toLowerCase().replace(/^./,c=>c.toUpperCase())||'—';
 const time=v=>new Date(v).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'});
@@ -63,9 +64,9 @@ export function PartnerPortal({session}){
 }
 
 export function AdminOperations({session}){
-  const token=session.accessToken,[tab,setTab]=useState('payments');
-  return <><h1>Platform operations</h1><div className="categories ops-tabs">{[['payments','Payment ledger'],['zones','Delivery zones'],['partners','Partner verification'],['dispatch','Dispatch queue'],['community','Services & support'],['employment','Jobs & employment'],['growth','Business growth']].map(([id,label])=><button key={id} className={tab===id?'active':''} onClick={()=>setTab(id)}>{label}</button>)}</div>
-  {tab==='payments'?<PaymentLedger token={token}/>:tab==='zones'?<ZoneEditor token={token}/>:tab==='partners'?<PartnerReview token={token}/>:tab==='dispatch'?<Dispatch token={token}/>:tab==='employment'?<EmploymentAdmin session={session}/>:tab==='growth'?<GrowthAdmin session={session}/>:<CommunityAdmin session={session}/>}</>
+  const token=session.accessToken,[tab,setTab]=useState('platform');
+  return <><h1>Platform operations</h1><div className="categories ops-tabs">{[['platform','Administration & security'],['payments','Payment ledger'],['zones','Delivery zones'],['partners','Partner verification'],['dispatch','Dispatch queue'],['community','Services & support'],['employment','Jobs & employment'],['growth','Business growth']].map(([id,label])=><button key={id} className={tab===id?'active':''} onClick={()=>setTab(id)}>{label}</button>)}</div>
+  {tab==='platform'?<PlatformAdmin session={session}/>:tab==='payments'?<PaymentLedger token={token}/>:tab==='zones'?<ZoneEditor token={token}/>:tab==='partners'?<PartnerReview token={token}/>:tab==='dispatch'?<Dispatch token={token}/>:tab==='employment'?<EmploymentAdmin session={session}/>:tab==='growth'?<GrowthAdmin session={session}/>:<CommunityAdmin session={session}/>}</>
 }
 function Pager({page,setPage,count}){return <div className="order-actions"><button className="outline" disabled={!page} onClick={()=>setPage(p=>p-1)}>Previous</button><span>Page {page+1}</span><button className="outline" disabled={count<20} onClick={()=>setPage(p=>p+1)}>Next</button></div>}
 function PaymentLedger({token}){

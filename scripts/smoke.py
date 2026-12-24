@@ -868,6 +868,124 @@ assert 'net_merchandise_inr' in csv_report(gbase+'/reports/daily.csv',token)
 assert fixed_id in csv_report(gbase+'/reports/campaigns.csv',token)
 assert gbid in csv_report('/admin/growth/reports/businesses.csv',admin)
 
+# v0.8 platform operations: account control, role isolation, settings, triage, business access, review recovery.
+ops='/admin/platform'
+admin_user=call('/users/me',token=admin)
+aid=admin_user['id']
+super_admin='SUPER_ADMIN' in admin_user['roles']
+for route in ('/summary','/settings','/users','/businesses','/cases','/audit'):
+    call(ops+route,token=other,expected=403)
+    call(ops+route,expected=401)
+summary=call(ops+'/summary',token=admin)
+assert summary['databaseStatus']=='UP' and summary['accounts']>=1 and summary['approvedBusinesses']>=1 and summary['uptimeSeconds']>=0
+settings=call(ops+'/settings',token=admin)
+assert call('/platform/notice')['publicNotice']==settings['publicNotice']
+new_settings=call(ops+'/settings','PUT',{'revision':settings['revision'],'publicNotice':'Synthetic maintenance notice '+nonce,'supportSlaHours':24},admin)
+assert new_settings['revision']==settings['revision']+1
+assert call('/platform/notice')['publicNotice']==new_settings['publicNotice']
+call(ops+'/settings','PUT',{'revision':settings['revision'],'publicNotice':'Old update','supportSlaHours':48},admin,409)
+call(ops+'/settings','PUT',{'revision':new_settings['revision'],'publicNotice':'Bad SLA','supportSlaHours':0},admin,400)
+call(ops+'/settings','PUT',{'revision':new_settings['revision'],'publicNotice':settings['publicNotice'],'supportSlaHours':settings['supportSlaHours']},admin)
+fixture=create_customer('access-control')
+fid=fixture['user']['id']; ft=fixture['accessToken']
+account_query=ops+'/users?q='+fixture['user']['email']+'&role=CUSTOMER&active=true'
+accounts=call(account_query,token=admin)
+assert len(accounts)==1 and accounts[0]['id']==fid and 'passwordHash' not in accounts[0] and 'refreshToken' not in accounts[0]
+call(ops+'/users?role=UNKNOWN',token=admin,expected=400)
+call(ops+'/users/'+fid+'/access','PUT',{'access':'SUSPENDED','reason':'Synthetic policy'},other,403)
+call(ops+'/users/'+aid+'/access','PUT',{'access':'SUSPENDED','reason':'Self'},admin,409)
+call(ops+'/users/'+owner['user']['id']+'/access','PUT',{'access':'SUSPENDED','reason':'Has business'},admin,409)
+suspended=call(ops+'/users/'+fid+'/access','PUT',{'access':'SUSPENDED','reason':'Synthetic policy'},admin)
+assert not suspended['active'] and suspended['activeSessions']==0
+call('/users/me',token=ft,expected=401)
+call('/auth/refresh','POST',{'refreshToken':fixture['refreshToken']},expected=401)
+call('/auth/login','POST',{'email':fixture['user']['email'],'password':password},expected=401)
+assert call(account_query,token=admin)==[]
+assert call(ops+'/users/'+fid+'/access','PUT',{'access':'ACTIVE','reason':'Synthetic restored'},admin)['active']
+fresh_fixture=call('/auth/login','POST',{'email':fixture['user']['email'],'password':password})
+call('/users/me',token=ft,expected=401)
+call(ops+'/users/'+fid+'/revoke-sessions','POST',{'reason':'Synthetic revocation'},admin)
+call('/users/me',token=fresh_fixture['accessToken'],expected=401)
+call('/auth/refresh','POST',{'refreshToken':fresh_fixture['refreshToken']},expected=401)
+assert call(ops+'/sessions/cleanup','POST',token=admin)['removed']>=0
+# Race login against explicit suspension: a successful login before suspension must already be revoked at the end.
+with ThreadPoolExecutor(max_workers=2) as pool:
+    login_future=pool.submit(call,'/auth/login','POST',{'email':fixture['user']['email'],'password':password},None,(200,401))
+    suspend_future=pool.submit(call,ops+'/users/'+fid+'/access','PUT',{'access':'SUSPENDED','reason':'Synthetic race'},admin,200)
+    status,attempt=login_future.result();assert not suspend_future.result()['active']
+if status==200: call('/users/me',token=attempt['accessToken'],expected=401)
+call(ops+'/users/'+fid+'/access','PUT',{'access':'ACTIVE','reason':'Synthetic restore'},admin)
+call(ops+'/users/'+fid+'/admin-role','PUT',{'action':'GRANT','reason':'Synthetic delegated administration'},other,403)
+if super_admin:
+    grant_login=call('/auth/login','POST',{'email':fixture['user']['email'],'password':password})
+    granted=call(ops+'/users/'+fid+'/admin-role','PUT',{'action':'GRANT','reason':'Synthetic delegated administration'},admin)
+    assert 'ADMIN' in granted['roles'] and 'SUPER_ADMIN' not in granted['roles']
+    call('/users/me',token=grant_login['accessToken'],expected=401)
+    delegated=call('/auth/login','POST',{'email':fixture['user']['email'],'password':password})['accessToken']
+    call(ops+'/summary',token=delegated)
+    call(ops+'/users/'+owner['user']['id']+'/admin-role','PUT',{'action':'GRANT','reason':'No escalation'},delegated,403)
+    call(ops+'/users/'+aid+'/revoke-sessions','POST',{'reason':'Protected super admin'},delegated,403)
+    assert call(ops+'/cases/'+general['summary']['id'],'PUT',{'priority':'NORMAL','assignedAdminId':fid,'reason':'Synthetic delegated queue'},admin)['assignedAdminId']==fid
+    call(ops+'/users/'+fid+'/admin-role','PUT',{'action':'REVOKE','reason':'Synthetic end delegation'},admin)
+    assert not any(x['id']==general['summary']['id'] for x in call(ops+'/cases?assignedAdminId='+fid,token=admin))
+    call('/users/me',token=delegated,expected=401)
+    assert 'ADMIN' not in call('/auth/login','POST',{'email':fixture['user']['email'],'password':password})['user']['roles']
+else:
+    call(ops+'/users/'+fid+'/admin-role','PUT',{'action':'GRANT','reason':'Not super administrator'},admin,403)
+# Business suspension is serialized with checkout, and cannot strand an open order.
+business_rows=call(ops+'/businesses?q='+nonce+'&status=APPROVED',token=admin)
+assert any(x['id']==gbid for x in business_rows)
+cart=call('/cart/items','POST',{'productId':gpid,'quantity':1},other,201)
+order=call('/orders','POST',checkout_body(cart,'PICKUP',None),other,201)['summary']
+business_path=ops+'/businesses/'+gbid+'/access'
+call(business_path,'PUT',{'status':'SUSPENDED','reason':'Open-order guard'},admin,409)
+call('/orders/'+order['id']+'/cancel','POST',token=other)
+call(business_path,'PUT',{'status':'SUSPENDED','reason':'Synthetic listing hold'},other,403)
+assert call(business_path,'PUT',{'status':'SUSPENDED','reason':'Synthetic listing hold'},admin)['status']=='SUSPENDED'
+call('/businesses/'+gbid,expected=404)
+assert not any(x['id']==gpid for x in call('/search?q='+nonce)['products'])
+call('/cart/items','POST',{'productId':gpid,'quantity':1},other,404)
+assert call(business_path,'PUT',{'status':'APPROVED','reason':'Synthetic restoration'},admin)['status']=='APPROVED'
+assert call('/businesses/'+gbid)['verified']
+# Race between order creation and suspension: neither a stranded order nor a suspended business with a new order is valid.
+racecart=call('/cart/items','POST',{'productId':gpid,'quantity':1},other,201)
+with ThreadPoolExecutor(max_workers=2) as pool:
+    checkout_future=pool.submit(call,'/orders','POST',checkout_body(racecart,'PICKUP',None),other,(201,409))
+    suspend_future=pool.submit(call,business_path,'PUT',{'status':'SUSPENDED','reason':'Synthetic checkout race'},admin,(200,409))
+    checkout_status,checkout_result=checkout_future.result()
+    suspend_status,_=suspend_future.result()
+assert (checkout_status,suspend_status) in [(201,409),(409,200)]
+if checkout_status==201:
+    call('/orders/'+checkout_result['summary']['id']+'/cancel','POST',token=other)
+else:
+    for i in call('/cart',token=other)['items']:call('/cart/items/'+i['id'],'DELETE',token=other,expected=204)
+    call(business_path,'PUT',{'status':'APPROVED','reason':'Synthetic race recovery'},admin)
+# Support triage uses priority, admin-only assignment and current SLA, without leaking on the user response.
+case_id=general['summary']['id']
+case_input={'priority':'URGENT','assignedAdminId':aid,'reason':'Synthetic escalation'}
+call(ops+'/cases/'+case_id,'PUT',case_input,third,403)
+call(ops+'/cases/'+case_id,'PUT',{**case_input,'assignedAdminId':fid},admin,400)
+case=call(ops+'/cases/'+case_id,'PUT',case_input,admin)
+assert case['priority']=='URGENT' and case['assignedAdminId']==aid and not case['overdue']
+assert any(x['id']==case_id for x in call(ops+'/cases?priority=URGENT&assignedAdminId='+aid,token=admin))
+assert all(x['overdue'] for x in call(ops+'/cases?overdue=true',token=admin))
+assert 'assignedAdminId' not in call('/complaints/'+case_id,token=third)['summary']
+call(ops+'/cases/'+tid,'PUT',case_input,admin,409)
+call(ops+'/cases/'+case_id,'PUT',{'priority':'HIGH','assignedAdminId':None,'reason':'Synthetic unassign'},admin)
+# Proactive hide and audited restore, existing review history remains available.
+assert any(x['id']==rid for x in call('/admin/reviews?status=HIDDEN',token=admin))
+call('/admin/reviews/'+rid+'/moderate','POST',{'decision':'RESTORE','note':'Synthetic successful review appeal'},other,403)
+restored=call('/admin/reviews/'+rid+'/moderate','POST',{'decision':'RESTORE','note':'Synthetic successful review appeal'},admin)
+assert restored['review']['status']=='PUBLISHED' and len(restored['history'])==2
+assert call('/services/providers/'+provid+'/reviews')['reviewCount']==1
+assert call('/admin/reviews/'+rid+'/moderate','POST',{'decision':'HIDE','note':'Synthetic proactive moderation'},admin)['review']['status']=='HIDDEN'
+assert call('/services/providers/'+provid+'/reviews')['reviewCount']==0
+assert any(x['action']=='BUSINESS_ACCESS' for x in call(ops+'/audit?entityId='+gbid,token=admin))
+audits=call(ops+'/audit?action=ACCOUNT_ACCESS&entityId='+fid,token=admin)
+assert len(audits)>=4 and all(x['actorId']==aid and x['entityId']==fid for x in audits)
+assert any(x['action']=='COMPLAINT_TRIAGE' for x in call(ops+'/audit?entityId='+case_id+'&actorId='+aid,token=admin))
+assert call(ops+'/summary',token=admin)['databaseStatus']=='UP'
+
 new=call('/auth/refresh','POST',{'refreshToken':owner['refreshToken']});call('/users/me',token=token,expected=401)
 call('/auth/refresh','POST',{'refreshToken':owner['refreshToken']},expected=401)
 call('/auth/logout','POST',token=new['accessToken'],expected=204);call('/users/me',token=new['accessToken'],expected=401)

@@ -12,6 +12,7 @@ spring:
   flyway:
     enabled: true
 server:
+  forward-headers-strategy: none
   error:
     include-message: never
     include-stacktrace: never
@@ -29,3 +30,7 @@ app:
   admin-password: ${APP_ADMIN_PASSWORD:}
   payment-sandbox-enabled: ${APP_PAYMENT_SANDBOX_ENABLED:false}
   payment-sandbox-secret: ${APP_PAYMENT_SANDBOX_SECRET:}
+  admin-role: ${APP_ADMIN_ROLE:ADMIN}
+  rate-limit-api-per-minute: ${APP_RATE_LIMIT_API_PER_MINUTE:1200}
+  rate-limit-auth-per-minute: ${APP_RATE_LIMIT_AUTH_PER_MINUTE:60}
+  rate-limit-capacity: ${APP_RATE_LIMIT_CAPACITY:20000}

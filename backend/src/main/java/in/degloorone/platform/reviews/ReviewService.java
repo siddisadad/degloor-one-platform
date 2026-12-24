@@ -71,6 +71,10 @@ public class ReviewService {
         return db.queryForObject("SELECT * FROM review_reports WHERE id=?",REPORT,report);
     }
     public List<ModerationRow> queue(int page,int size){return db.query(MOD_SQL+"WHERE EXISTS(SELECT 1 FROM review_reports rr WHERE rr.review_id=r.id AND rr.resolved_at IS NULL) ORDER BY r.created_at,r.id LIMIT ? OFFSET ?",MOD,size,BusinessService.offset(page,size));}
+    public List<ModerationRow> all(String status,int page,int size){
+        if(!Set.of("","PUBLISHED","HIDDEN").contains(status))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid review status");
+        return db.query(MOD_SQL+"WHERE (?='' OR r.status=?) ORDER BY r.created_at DESC,r.id LIMIT ? OFFSET ?",MOD,status,status,size,BusinessService.offset(page,size));
+    }
     public ModerationDetail modDetail(UUID id){
         ModerationRow review=db.query(MOD_SQL+"WHERE r.id=?",MOD,id).stream().findFirst().orElseThrow(ReviewService::missing);
         return new ModerationDetail(review,db.query("SELECT * FROM review_reports WHERE review_id=? ORDER BY created_at,id",REPORT,id),
@@ -78,19 +82,19 @@ public class ReviewService {
     }
     @Transactional public ModerationDetail moderate(UUID actor,UUID id,Moderation body){
         UUID author=db.query("SELECT customer_id FROM reviews WHERE id=? FOR UPDATE",(r,n)->r.getObject(1,UUID.class),id).stream().findFirst().orElseThrow(ReviewService::missing);
-        if(author.equals(actor))throw conflict("Administrator cannot moderate their own review");
+        if(author.equals(actor)||Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM reviews r LEFT JOIN businesses b ON b.id=r.business_id LEFT JOIN service_providers p ON p.id=r.provider_id WHERE r.id=? AND (b.owner_id=? OR p.user_id=?))",Boolean.class,id,actor,actor)))throw conflict("Administrator cannot moderate reviews involving their own account");
         String note=body.note().strip();
         ModerationDetail detail=modDetail(id);
-        if(detail.review().openReports()==0){
-            if(!detail.history().isEmpty()&&detail.history().getLast().decision().equals(body.decision().name())&&detail.history().getLast().note().equals(note))return detail;
-            throw conflict("No open reports on this review");
-        }
-        if(body.decision()==Decision.HIDE)db.update("UPDATE reviews SET status='HIDDEN' WHERE id=?",id);
+        boolean published=detail.review().status().equals("PUBLISHED");
+        if(detail.review().openReports()==0&&!detail.history().isEmpty()&&detail.history().getLast().decision().equals(body.decision().name())&&detail.history().getLast().note().equals(note))return detail;
+        if(body.decision()==Decision.KEEP&&detail.review().openReports()==0)throw conflict("No open reports on this review");
+        if(body.decision()==Decision.HIDE&&!published||body.decision()==Decision.RESTORE&&published)throw conflict("Review already has the requested visibility");
+        if(body.decision()==Decision.HIDE||body.decision()==Decision.RESTORE)db.update("UPDATE reviews SET status=? WHERE id=?",body.decision()==Decision.HIDE?"HIDDEN":"PUBLISHED",id);
         db.update("UPDATE review_reports SET resolved_at=now() WHERE review_id=? AND resolved_at IS NULL",id);
         UUID event=UUID.randomUUID();
         db.update("INSERT INTO review_moderation(id,review_id,actor_id,decision,note) VALUES (?,?,?,?,?)",event,id,actor,body.decision().name(),note);
         db.update("INSERT INTO audit_logs(id,actor_id,action,entity_id,details) VALUES (?,?,?,?,?)",UUID.randomUUID(),actor,"REVIEW_MODERATION",id,body.decision().name());
-        notifications.emit(author,"moderation:"+event,"REVIEW_MODERATED","Review moderation update","A reported review was reviewed by administration.","REVIEW",id);
+        notifications.emit(author,"moderation:"+event,"REVIEW_MODERATED","Review moderation update","Your review was reviewed by administration.","REVIEW",id);
         return modDetail(id);
     }
 }

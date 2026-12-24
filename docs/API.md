@@ -1,4 +1,4 @@
-# API contract — development increment 0.7.0
+# API contract — development increment 0.8.0
 
 Base `/api/v1`. JSON. Successful authenticated calls use `Authorization: Bearer <accessToken>`; roles and ownership derive from server-side identity. Errors contain `code`, `message`, `traceId` (error occurrence ID; full correlation tracing pending), `fieldErrors`.
 
@@ -349,3 +349,41 @@ Plan code uppercase alphanumeric/underscore, max 30, starts with letter. Body `{
 | GET | /admin/growth/reports/businesses.csv | admin | top business CSV |
 
 Optional `from=YYYY-MM-DD&to=YYYY-MM-DD` inclusive IST order creation dates. Both or neither; default past 30 calendar days including today; 1–90 days, no future end. Reports show **current** order/payment state of that creation cohort, not historical point-in-time state, settlement dates or accounting recognition. Consistent repeatable-read snapshot. Orders/cancelled/open include all cohort states. Sales aggregates count only COMPLETED with COLLECTED or SUCCESS payment. grossMerchandise=sum(subtotal), discounts=sum(discount_amount), netMerchandise=gross-discounts, deliveryFees separately, recordedCash and simulatedUpi=sum respective completed payment amounts including delivery fee; no representation of actual profit/revenue or bank settlement. distinctBuyers and repeatBuyers use completed paid orders (repeat means at least 2 in same cohort); averageNet uses completed paid count. Daily series includes zero days. Product rows grouped by product UUID and snapshot name/variant, gross **before** basket discount, quantity/count. Campaign rows show completed applied offers, discount and net merchandise. Admin business rows grouped by business UUID and snapshot name. Product/campaign/business tables and corresponding CSVs limited to top 100 by gross/net as applicable; daily CSV includes every selected date. Owner only sees own business; no customer IDs, names, phone/address or private candidate data; aggregate buyer counts only. CSV quotes strings, escapes quote characters and neutralizes formula-leading text; authenticated responses use no-store. Analytics no traffic/impression tracking, taxes, expenses, margins, actual payout or subscriber revenue.
+
+
+## Version 0.8.0 administration and platform operations
+
+All administration endpoints are under `/api/v1/admin` and require active ADMIN or SUPER_ADMIN bearer authentication. Paginated list endpoints default to page 0 / size 20; maximum size 100. Unauthorized 401, insufficient role 403, invalid input 400, missing resource 404, incompatible state or stale settings revision 409; rate-limited requests 429. No raw password/session hashes are returned.
+
+| Method | Path | Authorization and behavior |
+|---|---|---|
+| GET | /platform/notice | public, only public service notice |
+| GET | /admin/platform/summary | admin; operational counts and local health |
+| GET | /admin/platform/users | admin; q, role, active, page, size |
+| PUT | /admin/platform/users/{id}/access | admin; eligible nonprivileged account active/suspended |
+| PUT | /admin/platform/users/{id}/admin-role | SUPER_ADMIN only; grant/revoke ADMIN |
+| POST | /admin/platform/users/{id}/revoke-sessions | admin; revoke target sessions, protected target rules |
+| GET | /admin/platform/businesses | admin; q, status, page, size |
+| PUT | /admin/platform/businesses/{id}/access | admin; suspend/restore approved business |
+| GET | /admin/platform/cases | admin; status, priority, assignedAdminId, overdue, page, size |
+| PUT | /admin/platform/cases/{id} | admin; priority and optional assignment on unresolved case |
+| GET | /admin/reviews | admin; all published/hidden reviews, status/page/size filters |
+| POST | /admin/reviews/{id}/moderate | admin; KEEP/HIDE/RESTORE with note; see below |
+| GET | /admin/platform/audit | admin; action, actorId, entityId, page, size |
+| GET | /admin/platform/settings | admin; publicNotice, supportSlaHours, revision, updatedAt |
+| PUT | /admin/platform/settings | admin; revision-checked setting change |
+| POST | /admin/platform/sessions/cleanup | admin; expired refresh rows only, returns removed count |
+
+**User access:** `{"access":"SUSPENDED","reason":"Policy reason"}` or ACTIVE. Suspension only for accounts without any business/provider/courier/employer profile and without active orders/bookings/applications; privileged accounts must first lose ADMIN, and SUPER_ADMIN targets are protected. `{"action":"GRANT","reason":"Delegated operator"}` or REVOKE for ADMIN only. Role change and access state change invalidate previous sessions. `{"reason":"Security reset"}` for explicit session revocation. Users cannot target themselves, ordinary ADMIN cannot manage privileged targets, SUPER_ADMIN cannot manage SUPER_ADMIN targets through API. Directory exposes administrative account id, email, display name, active, roles, refresh-valid session count and creation date. No role writes from generic registration. User access is not account deletion.
+
+**Business access:** `{"status":"SUSPENDED","reason":"Verification review"}` or APPROVED. Only APPROVED↔SUSPENDED, no self-moderation. Suspension serialized with checkout and denied if nonterminal orders exist. Hidden from public discovery, catalogue, review, image, offer and featured APIs; existing transaction history preserved. Restoration requires active owner, not renewed KYC.
+
+**Complaint triage:** `{"priority":"URGENT","assignedAdminId":"<active administrator UUID>","reason":"Escalation reason"}`. Null/omitted assignment clears it. LOW/NORMAL/HIGH/URGENT. Resolved cases cannot change triage; reporter may neither triage their own ticket nor be assigned to it. List sorted by priority then creation time; overdue means nonresolved created earlier than current SLA threshold. Resolution remains existing `POST /admin/complaints/{id}/status`; assignment does not grant exclusive access. User complaint detail is unchanged and excludes assignment/priority metadata.
+
+**Review moderation:** `{"decision":"RESTORE","note":"Reviewed with policy"}`. HIDE can be proactive, RESTORE only hidden, KEEP only open reports. Review author and target owner cannot moderate their own review. Existing report history, exact retry behavior and public aggregate semantics retained.
+
+**Settings:** `{"revision":0,"publicNotice":"Local service notice","supportSlaHours":48}`. Notice empty hides banner, max 300 characters. SLA 1–720 hours; revision mismatch 409. Response includes incremented revision only for actual change. Notice is plain text and is not HTML. Audit records settings change metadata, not notice body.
+
+**Audit/health:** audit entries expose id, actorId, action, entityId, details, createdAt; no update/delete access. Results ordered newest first. New actions ACCOUNT_ACCESS, ADMIN_ROLE, SESSION_REVOKE, BUSINESS_ACCESS, COMPLAINT_TRIAGE, PLATFORM_SETTINGS, SESSION_CLEANUP; REVIEW_MODERATION records visibility outcome. Existing audit actions remain. Summary exposes total accounts, suspended, sessions valid/expired, business states, open orders/cases, overdue/unassigned cases, reported reviews, databaseStatus (successful query), uptimeSeconds and process-local rateLimitedRequests. Not a full observability stack. Expired-session cleanup uses refresh expiry only.
+
+**Request limiting:** actual peer-IP + endpoint group; default 1,200 API/min and 60/min each login/register/refresh, configurable via deployment env. Rejected response HTTP 429 with JSON code RATE_LIMITED, Retry-After seconds, Cache-Control no-store; forwarded headers not trusted. Single process only; public health endpoint outside API bucket.

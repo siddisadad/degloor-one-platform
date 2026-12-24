@@ -160,6 +160,7 @@ public class EmploymentService {
         return managed(id);
     }
     @Transactional public Application apply(UUID user,UUID id,Apply b){
+        if(db.query("SELECT id FROM users WHERE id=? AND active FOR NO KEY UPDATE",(r,n)->r.getObject(1,UUID.class),user).isEmpty())throw missing();
         LockedJob j=lockJob(id);if(j.owner().equals(user))throw conflict("Cannot apply to your own vacancy");
         String note=clean(b.coverNote());
         var existing=db.query("SELECT id,cover_note FROM job_applications WHERE job_id=? AND seeker_id=?",(r,n)->Map.entry(r.getObject(1,UUID.class),r.getString(2)),id,user);

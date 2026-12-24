@@ -1,11 +1,11 @@
 # DEGLOOR ONE
 **Everything Local. One App.** — Deshmukh Technologies LLP
 
-Single product monorepo, based on the twenty DEGLOOR ONE v1.0 specification documents. This is development increment 0.7.0, not a production release.
+Single product monorepo, based on the twenty DEGLOOR ONE v1.0 specification documents. This is development increment 0.8.0, not a production release.
 
 ## Start developing
 
-Install Git, Docker Desktop with Compose, Java 21 + Maven 3.9 (for native backend development), Node.js 22.12+ (for web), and Flutter SDK (for mobile). Copy `.env.example` to `.env` and replace the example database password with a local development secret. If testing admin verification, supply a new local test administrator email and password (12+ characters, max 72 UTF-8 bytes). The bootstrap will refuse to elevate an existing non-admin account. Remove the bootstrap variables after successful initial provisioning. Do not commit `.env`.
+Install Git, Docker Desktop with Compose, Java 21 + Maven 3.9 (for native backend development), Node.js 22.12+ (for web), and Flutter SDK (for mobile). Copy `.env.example` to `.env` and replace the example database password with a local development secret. If testing admin verification, supply a new local test administrator email and password (12+ characters, max 72 UTF-8 bytes). The bootstrap will refuse to elevate an existing non-admin account. To provision a **new** local super administrator for testing delegated admin management, explicitly set `APP_ADMIN_ROLE=SUPER_ADMIN` before first provisioning; the default is ADMIN and existing accounts are never elevated by changing this variable. Remove the bootstrap variables after successful initial provisioning. Do not commit `.env`.
 
 ```sh
 cp .env.example .env
@@ -91,6 +91,16 @@ Test with synthetic accounts only: candidate saves a profile and enables alerts,
 - Subscription foundation: Free, Growth and Pro plan catalogue, optional monthly INR reference price, manual administrative date-bounded assignment and owner view. Proposed paid tiers are initially unpriced. No purchase, payment, recurring billing, auto-renewal or feature gating.
 - **Operations → Business growth** contains platform-wide analytics, campaign moderation, featured placement scheduling and plan administration. Authenticated owners/admins can export aggregate daily, product and campaign CSVs; admin can additionally export business performance.
 - V7 preserves prior migrations and orders, adds discount snapshots, promotion/plan tables, and recomputes the derived total expression (historical orders have zero discounts). Run only with synthetic test data.
+
+## New in v0.8.0 — Administration, security and platform operations
+
+- Sign in as an administrator and open **Operations → Administration & security**. The workspace now includes operational counts, database connectivity, process uptime, expired-session cleanup and a process-local rate-limit counter, alongside the existing specialist queues.
+- Search users by email/name, role and access status. Suspend eligible customer accounts (restricted when open commerce/service/recruitment work or operational business/provider/courier/employer profiles exist), restore access, or revoke all sessions. No account deletion or arbitrary business-role grants. Only a super administrator may grant/revoke the ADMIN role; self-modification and changes to SUPER_ADMIN accounts are forbidden. Role/access changes revoke prior sessions.
+- Browse all business verification statuses and suspend/restore approved listings with a reason. Suspension is blocked while orders are open; hidden businesses and related products, offers and featured listings disappear from discovery. Existing history is preserved. Pending/rejected listings remain in the existing verification workflow.
+- Triage complaints by priority, active administrator assignment and overdue status calculated from creation time and configurable SLA hours; resolve via existing private complaint history. Browse all reviews, proactively hide or restore with a moderation note. Admins cannot act on their own business/reviews/complaints.
+- Filter logged actions by actor, entity and action. Set a public service notice and complaint SLA with revision checks. No anonymous administrative access, independent administrator self-promotion, automatic SLA refund, or comprehensive forensic request logs.
+- API per-address fixed-window throttling uses bounded local memory and separate authentication endpoint buckets. Defaults: 1,200 general API requests/minute and 60 requests/minute for each authentication endpoint per peer IP, configurable by environment. These are local development defaults, not production-scale policy. See [operations runbook](docs/OPERATIONS.md) for gateway/shared rate limits, provisioning and backup/restore foundations.
+- V8 preserves V1–V7 migration files and previous rows; extends permitted business/review states, adds complaint triage metadata, platform settings and indexes. Original twenty requirements remain unchanged.
 
 ## Repository structure
 
