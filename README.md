@@ -1,7 +1,7 @@
 # DEGLOOR ONE
 **Everything Local. One App.** — Deshmukh Technologies LLP
 
-Single product monorepo, based on the twenty DEGLOOR ONE v1.0 specification documents. This is development increment 0.2.0, not a production release.
+Single product monorepo, based on the twenty DEGLOOR ONE v1.0 specification documents. This is development increment 0.3.0, not a production release.
 
 ## Start developing
 
@@ -39,6 +39,16 @@ No real business, identity, or payment data is seeded. The Degloor city entry is
 - Catalogue management now supports per-business unique SKUs, variant labels and optional quantity-based availability. Quantities and SKUs are owner-only; the public catalogue shows stock status.
 - Flyway V2 upgrades the original database without dropping existing data. See [docs/API.md](docs/API.md) and [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md).
 
+## New in v0.3.0 — Marketplace and orders
+
+- Link variant listings by a shared variant group within a business. Upload one JPEG/PNG image per variant or product (owner-only, validated and re-encoded, up to 2 MB).
+- A signed-in customer can add products to a single-business cart, adjust/remove quantities and review the current subtotal.
+- Choose pickup or business-managed delivery using your own saved same-city address, then place a cash order. Checkout validates the current quote and locks tracked stock; an identical idempotency-key retry returns the existing order.
+- Customers view their order history and may cancel before acceptance. Approved business owners see their own order dashboard, progress orders through permitted states and explicitly confirm cash collection when completing an order. Cancelling a reservable order restores tracked stock once.
+- V3 is an additive migration for products, images, carts, orders, payment state and order history.
+
+Try the complete flow with **synthetic local test data only**: owner builds and publishes a catalogue, a separate customer adds a variant to the cart, chooses delivery or pickup, places a cash order, then the owner progresses it to completion. No payment is processed by the application. The subtotal is merchandise-only; taxes, delivery fees, actual serviceability and partner assignments are not calculated.
+
 ## Repository structure
 
 ```
@@ -57,4 +67,4 @@ compose.yaml            local PostgreSQL + API + web environment
 
 See [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) and [docs/API.md](docs/API.md). Run `mvn -f backend/pom.xml verify` and `cd web && npm test && npm run build`. Against a disposable running stack, export `APP_ADMIN_EMAIL` and `APP_ADMIN_PASSWORD` from your local `.env` safely, then `python3 scripts/smoke.py`. The smoke test deliberately creates test users and listings; do not run against a live environment. CI does these checks automatically once GitHub Actions executes.
 
-This starter has no payment, cart, order, service booking, delivery, jobs, or review implementation. Do not deploy it publicly. Before a pilot, implement rate limits, account recovery/email verification, secure client token persistence, admin MFA, session cleanup, telemetry, privacy policy, TLS, dependency scanning, and security/load testing. See the documentation for details.
+This development increment implements cart, orders and manual cash-payment recording, but no online payment processing, service booking, delivery-partner management, jobs or reviews. Do not deploy it publicly. Before a pilot, implement rate limits, account recovery/email verification, secure client token persistence, admin MFA, session cleanup, telemetry, privacy policy, TLS, dependency scanning, and security/load testing. See the documentation for details.

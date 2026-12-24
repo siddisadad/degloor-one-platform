@@ -17,8 +17,10 @@ public class ApiErrors {
         Map<String,String> errors=new LinkedHashMap<>(); e.getBindingResult().getFieldErrors().forEach(f->errors.putIfAbsent(f.getField(),f.getDefaultMessage()));
         return ResponseEntity.badRequest().body(new ErrorBody("VALIDATION_FAILED","Check the submitted information",UUID.randomUUID().toString(),errors));
     }
-    @ExceptionHandler({HttpMessageNotReadableException.class,MethodArgumentTypeMismatchException.class})
+    @ExceptionHandler({HttpMessageNotReadableException.class,MethodArgumentTypeMismatchException.class,org.springframework.web.multipart.support.MissingServletRequestPartException.class})
     ResponseEntity<ErrorBody> malformed(Exception e){return ResponseEntity.badRequest().body(body("INVALID_REQUEST","Invalid request data"));}
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    ResponseEntity<ErrorBody> uploadTooLarge(Exception e){return ResponseEntity.status(413).body(body("UPLOAD_TOO_LARGE","Image exceeds upload size limit"));}
     @ExceptionHandler(Exception.class)
     ResponseEntity<ErrorBody> unexpected(Exception e){return ResponseEntity.internalServerError().body(body("INTERNAL_ERROR","Unable to complete the request"));}
 }

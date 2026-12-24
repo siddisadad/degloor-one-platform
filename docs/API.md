@@ -1,4 +1,4 @@
-# API contract — development increment 0.2.0
+# API contract — development increment 0.3.0
 
 Base `/api/v1`. JSON. Successful authenticated calls use `Authorization: Bearer <accessToken>`; roles and ownership derive from server-side identity. Errors contain `code`, `message`, `traceId` (error occurrence ID; full correlation tracing pending), `fieldErrors`.
 
@@ -43,7 +43,7 @@ Product create/update:
 ```
 Registration requires `email`, `displayName`, `password`; login requires email/password; refresh requires `refreshToken`. Duplicate registration is rejected with 409. Access denied 401/403. Public requests for non-approved businesses return 404. Search result is `{ "businesses": [...], "products": [...] }` and accepts type `all`, `business`, `product`. Page starts at zero, size 1–100, default 20 per result type. The service search type is planned but not implemented.
 
-## v0.2.0 profile, address and inventory contracts
+## Profile, address and inventory contracts (v0.2.0 baseline)
 
 Update current display name: `PUT /users/me` with `{ "displayName": "Example Customer" }`. Updating email, password or roles is not part of this endpoint.
 
@@ -59,4 +59,54 @@ Approved business profile update (`PUT /businesses/{id}/profile`):
 ```
 This request replaces those three public fields only. Contact number and hours may be blank; the approved name, category, location and address are unchanged. Businesses should publish a contact number they authorize for public display. Hours are descriptive text, not a live open/closed guarantee.
 
-Product create/update accepts optional `sku` (case-insensitive unique per business), `variantLabel` (single label such as 500 g), and `stockQuantity` (integer 0–1,000,000, or null for manual in/out availability). When quantity is supplied, positive quantity means in stock and zero means out of stock, regardless of `inStock`. When omitted or null, manual `inStock` applies and quantity is cleared. Uniqueness conflict returns 409. Public search and catalogue endpoints return `sku` and `stockQuantity` as null to avoid disclosing inventory details. Product images, multi-variant relations and transactional stock reservation are future work.
+Product create/update accepts optional `sku` (case-insensitive unique per business), `variantLabel` (single label such as 500 g), and `stockQuantity` (integer 0–1,000,000, or null for manual in/out availability). When quantity is supplied, positive quantity means in stock and zero means out of stock, regardless of `inStock`. When omitted or null, manual `inStock` applies and quantity is cleared. Uniqueness conflict returns 409. Public search and catalogue endpoints return `sku` and `stockQuantity` as null to avoid disclosing inventory details. The v0.3.0 extensions below add images, grouped labels and transactional stock reservation.
+
+## v0.3.0 marketplace API
+
+| Method | Path | Authorization | Response |
+|---|---|---|---|
+| GET | /products/{id}/image | public if published and approved | JPEG or PNG bytes, otherwise 404 |
+| PUT | /products/{id}/image | approved owner | multipart file; 204 saved/replaced |
+| DELETE | /products/{id}/image | approved owner | 204 removed |
+| GET | /cart | bearer | own cart, current subtotal and quote |
+| POST | /cart/items | bearer | 201 cart after add/merge |
+| PUT | /cart/items/{id} | cart owner | 200 cart after replacing quantity |
+| DELETE | /cart/items/{id} | cart owner | 204 removed |
+| POST | /orders | bearer | 201 detail; same key + same request replays the original order |
+| GET | /orders | customer | paginated own summaries |
+| GET | /orders/{id} | customer owner | order detail |
+| POST | /orders/{id}/cancel | customer owner | cancelled detail (PLACED only, repeat safe) |
+| GET | /businesses/{id}/orders | approved business owner | paginated business order summaries |
+| GET | /businesses/{business}/orders/{id} | approved business owner | order detail |
+| POST | /businesses/{business}/orders/{id}/status | approved business owner | updated order detail |
+
+Product create/update accepts optional `variantGroup` (max 100 characters). A nonblank group requires a nonblank `variantLabel`; the label is unique case-insensitively within that business and group. Product responses include `variantGroup` and `hasImage`. Existing product PUT semantics replace all supplied catalogue fields, including stock and group; omission clears optional fields. Existing reservation constraints prevent changing tracked stock to manual mode until outstanding reserved orders are terminal.
+
+To upload a photo, send `multipart/form-data` with part named `file`, e.g. from a web file picker. Actual format must be JPEG or PNG. Max 2 MiB input/output, max 4096 px per dimension and 12 million pixels. The server decodes and re-encodes the image; wrong formats return 400, oversized multipart requests 413. A published image can be fetched without auth; draft images are not public.
+
+Cart add uses `{"productId":"<product UUID>","quantity":1}` (1–99). Adding the same product increments its quantity; PUT uses `{"quantity":2}` to replace it. DELETE removes the cart item, not the product. A cart contains one business and at most 50 distinct products. Response:
+```json
+{"items":[{"id":"<cart item UUID>","productId":"<product UUID>","businessId":"<business UUID>","businessName":"Example shop","name":"Example item","variantLabel":"500 g","unitPrice":50.00,"quantity":2,"available":true}],"subtotal":100.00,"quote":"<64-character server quote>","checkoutReady":true}
+```
+Unavailable products can be removed. Adding another business or invalid stock returns 409. The server computes the quote and prices; client amounts are not trusted. On conflict fetch cart again, review current total and submit a new checkout.
+
+Checkout body:
+```json
+{"idempotencyKey":"<new UUID for this checkout attempt>","fulfillment":"DELIVERY","addressId":"<own saved address UUID>","quote":"<quote from GET /cart>"}
+```
+For pickup send `"fulfillment":"PICKUP","addressId":null`. Delivery address must belong to the customer and match the business city; PIN is format-validated but no geocoding/zone check is implemented. Cash method is derived from fulfillment. A reused key with different checkout fields returns 409; same key and fields returns the existing order (possibly with a later status), even if cart is empty. Use the same UUID when retrying an uncertain request; do not send a new key until intentionally starting a different checkout.
+
+Summaries contain `id,businessId,businessName,customerName,fulfillment,status,subtotal,paymentMethod,paymentStatus,createdAt`. Detail is `{summary,deliveryAddress,items,history}`. Delivery address is the order snapshot, null for pickup; item snapshots contain `productId,name,variantLabel,unitPrice,quantity`, history entries contain `status,at`. List endpoints accept page (zero based) and size (1–100). Other-customer order IDs and wrong-business order IDs return 404; a non-owner business order request returns 403. Payment status is separate from order status; merchandise subtotal is the cash amount due, no tax/fee calculation or online processing.
+
+Business order status request: `{"status":"ACCEPTED","cashCollected":false}`. Permitted transitions:
+
+| Current | Next |
+|---|---|
+| PLACED | ACCEPTED, CANCELLED |
+| ACCEPTED | PREPARING, CANCELLED |
+| PREPARING | READY, CANCELLED |
+| READY | OUT_FOR_DELIVERY (delivery), COMPLETED (pickup), CANCELLED |
+| OUT_FOR_DELIVERY | COMPLETED |
+| COMPLETED, CANCELLED | terminal |
+
+Completion requires `cashCollected:true` and records COLLECTED; all other actions require false. Cancellation records CANCELLED and restores reserved quantity. Invalid transition returns 409, missing collection confirmation returns 400. Repeating identical valid terminal or nonterminal status is safe. Customers may only request cancellation before acceptance. No actual funds transfer, refunds, assignment or courier tracking is performed.

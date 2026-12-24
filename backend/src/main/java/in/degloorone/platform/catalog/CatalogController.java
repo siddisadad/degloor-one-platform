@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.*;
 public class CatalogController {
     private final CatalogService catalog; private final BusinessService businesses;
     public CatalogController(CatalogService catalog,BusinessService businesses){this.catalog=catalog;this.businesses=businesses;}
-    public record ProductInput(@NotBlank @Size(max=150) String name,@NotBlank @Size(max=80) String category,@Size(max=1000) String description,@NotNull @DecimalMin("0.00") @Digits(integer=10,fraction=2) BigDecimal price,boolean inStock,boolean published,@Size(max=60) String sku,@Size(max=80) String variantLabel,@Min(0) @Max(1000000) Integer stockQuantity){}
+    public record ProductInput(@NotBlank @Size(max=150) String name,@NotBlank @Size(max=80) String category,@Size(max=1000) String description,@NotNull @DecimalMin("0.00") @Digits(integer=10,fraction=2) BigDecimal price,boolean inStock,boolean published,@Size(max=60) String sku,@Size(max=80) String variantLabel,@Min(0) @Max(1000000) Integer stockQuantity,@Size(max=100) String variantGroup){}
     public record SearchResult(List<BusinessService.PublicBusiness> businesses,List<CatalogService.Product> products){}
     @GetMapping("/businesses/{id}/products") List<CatalogService.Product> publicProducts(@PathVariable UUID id,@RequestParam(defaultValue="0")int page,@RequestParam(defaultValue="20")int size){businesses.publicById(id);return catalog.publicProducts(id,null,"","",page,size);}
     @GetMapping("/businesses/{id}/products/mine") List<CatalogService.Product> own(@AuthenticationPrincipal AuthService.User user,@PathVariable UUID id){return catalog.own(user.id(),id);}

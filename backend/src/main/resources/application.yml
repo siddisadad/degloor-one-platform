@@ -5,6 +5,10 @@ spring:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/degloorone}
     username: ${SPRING_DATASOURCE_USERNAME:degloorone}
     password: ${SPRING_DATASOURCE_PASSWORD}
+  servlet:
+    multipart:
+      max-file-size: 2MB
+      max-request-size: 3MB
   flyway:
     enabled: true
 server:
