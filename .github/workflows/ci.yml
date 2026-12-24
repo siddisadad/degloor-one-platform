@@ -1,0 +1,71 @@
+name: Monorepo CI
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: degloorone
+          POSTGRES_USER: degloorone
+          POSTGRES_PASSWORD: ci-only-password
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U degloorone -d degloorone"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/degloorone
+      SPRING_DATASOURCE_USERNAME: degloorone
+      SPRING_DATASOURCE_PASSWORD: ci-only-password
+      APP_ADMIN_EMAIL: admin@example.invalid
+      APP_ADMIN_PASSWORD: ci-admin-only-password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - run: mvn -B -f backend/pom.xml verify
+      - name: API smoke test
+        run: |
+          java -jar backend/target/platform-api-*.jar > /tmp/degloor-api.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" || true; cat /tmp/degloor-api.log' EXIT
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://localhost:8080/actuator/health; then break; fi
+            sleep 2
+          done
+          curl -fsS http://localhost:8080/actuator/health
+          python3 scripts/smoke.py
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install
+      - run: npm test
+      - run: npm run build
+  mobile:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: flutter analyze

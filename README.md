@@ -1,2 +1,53 @@
-# degloor-one-platform
-DEGLOOR ONE — hyperlocal commerce, business discovery and services platform by Deshmukh Technologies LLP.
+# DEGLOOR ONE
+**Everything Local. One App.** — Deshmukh Technologies LLP
+
+Single product monorepo, based on the twenty DEGLOOR ONE v1.0 specification documents. This is development increment 0.1.0, not a production release.
+
+## Start developing
+
+Install Git, Docker Desktop with Compose, Java 21 + Maven 3.9 (for native backend development), Node.js 22 (for web), and Flutter SDK (for mobile). Copy `.env.example` to `.env` and replace the example database password with a local development secret. If testing admin verification, supply a new local test administrator email and password (12+ characters, max 72 UTF-8 bytes). The bootstrap will refuse to elevate an existing non-admin account. Remove the bootstrap variables after successful initial provisioning. Do not commit `.env`.
+
+```sh
+cp .env.example .env
+# Edit .env first, then:
+docker compose up --build
+```
+
+Web app: http://localhost:5173 · API base: http://localhost:8080/api/v1 · Health: http://localhost:8080/actuator/health.
+
+On Windows PowerShell use `Copy-Item .env.example .env` in place of `cp`. To stop, `docker compose down` (keeps the PostgreSQL volume). The stack intentionally binds ports to loopback for local development only.
+
+### Native development alternative
+
+Run `docker compose up -d db`. From `backend`, set `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, and optionally `SPRING_DATASOURCE_URL` and the bootstrap admin variables in your shell, then run `mvn spring-boot:run`. From `web`, run `npm install` and `npm run dev`. Follow [mobile/README.md](mobile/README.md) for the Flutter starter.
+
+### First end-to-end workflow
+
+1. Register a customer account and sign in on the web app.
+2. Open For businesses, submit your business; it remains pending and hidden from public discovery.
+3. Sign out, then sign in with the distinct locally provisioned administrator. Open Admin, review and approve the test business.
+4. Sign back in as the owner, add a catalogue product, mark it published.
+5. Explore or search public listings on web and Flutter; only approved businesses and published products appear.
+6. Use the Admin queue to reject or request changes with a note; owners can edit and resubmit pending/rejected/changes-requested submissions.
+
+No real business, identity, or payment data is seeded. The Degloor city entry is the initial location. Never enter real personal data into the development preview.
+
+## Repository structure
+
+```
+backend/                Java 21, Spring Boot modular monolith, Flyway
+web/                    React + Vite, customer / business / admin experiences
+mobile/                 Flutter customer discovery starter
+backend/src/main/resources/db/migration/  PostgreSQL versioned schema
+docs/specifications/     20 original v1.0 source documents
+docs/                   implementation scope, API contracts and roadmap
+scripts/                disposable-stack smoke test
+.github/workflows/      CI build, tests and analysis
+compose.yaml            local PostgreSQL + API + web environment
+```
+
+## Verification and development status
+
+See [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) and [docs/API.md](docs/API.md). Run `mvn -f backend/pom.xml verify` and `cd web && npm test && npm run build`. Against a disposable running stack, export `APP_ADMIN_EMAIL` and `APP_ADMIN_PASSWORD` from your local `.env` safely, then `python3 scripts/smoke.py`. The smoke test deliberately creates test users and listings; do not run against a live environment. CI does these checks automatically once GitHub Actions executes.
+
+This starter has no payment, cart, order, service booking, delivery, jobs, or review implementation. Do not deploy it publicly. Before a pilot, implement rate limits, account recovery/email verification, secure client token persistence, admin MFA, session cleanup, telemetry, privacy policy, TLS, dependency scanning, and security/load testing. See the documentation for details.

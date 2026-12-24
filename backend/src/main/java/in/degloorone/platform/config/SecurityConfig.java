@@ -1,0 +1,42 @@
+package in.degloorone.platform.config;
+import in.degloorone.platform.auth.AuthService;
+import in.degloorone.platform.common.ApiErrors;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.*;
+import jakarta.servlet.http.*;
+import java.io.IOException;
+import java.util.*;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.*;
+import org.springframework.http.HttpMethod;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.web.cors.*;
+import org.springframework.web.filter.OncePerRequestFilter;
+@Configuration
+public class SecurityConfig {
+    @Bean PasswordEncoder encoder(){return new BCryptPasswordEncoder(12);}
+    @Bean SecurityFilterChain chain(HttpSecurity http,AuthService auth,ObjectMapper json) throws Exception {
+        var bearer=new OncePerRequestFilter(){@Override protected void doFilterInternal(HttpServletRequest req,HttpServletResponse resp,FilterChain chain)throws ServletException,IOException{
+            String header=req.getHeader("Authorization");
+            if(header!=null && header.startsWith("Bearer ") && header.length()==50){auth.authenticate(header.substring(7)).ifPresent(user->{var roles=user.roles().stream().map(r->new SimpleGrantedAuthority("ROLE_"+r)).toList();SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(user,null,roles));});}
+            chain.doFilter(req,resp);
+        }};
+        return http.csrf(csrf->csrf.disable()).cors(cors->{}).sessionManagement(s->s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            .exceptionHandling(e->e.authenticationEntryPoint((req,resp,ex)->{resp.setStatus(401);resp.setContentType("application/json");json.writeValue(resp.getWriter(),ApiErrors.body("UNAUTHORIZED","Sign in required"));}).accessDeniedHandler((req,resp,ex)->{resp.setStatus(403);resp.setContentType("application/json");json.writeValue(resp.getWriter(),ApiErrors.body("FORBIDDEN","Permission denied"));}))
+            .authorizeHttpRequests(a->a.requestMatchers("/actuator/health").permitAll()
+                .requestMatchers(HttpMethod.POST,"/api/v1/auth/register","/api/v1/auth/login","/api/v1/auth/refresh").permitAll()
+                .requestMatchers("/api/v1/admin/**").hasAnyRole("ADMIN","SUPER_ADMIN")
+                .requestMatchers(HttpMethod.GET,"/api/v1/businesses/mine").authenticated()
+                .requestMatchers(HttpMethod.GET,"/api/v1/businesses","/api/v1/businesses/*","/api/v1/businesses/*/products","/api/v1/search","/api/v1/cities").permitAll()
+                .anyRequest().authenticated()).addFilterBefore(bearer,UsernamePasswordAuthenticationFilter.class).build();
+    }
+    @Bean CorsConfigurationSource cors(@Value("${app.cors-origin}") String origin){var c=new CorsConfiguration();c.setAllowedOrigins(List.of(origin));c.setAllowedMethods(List.of("GET","POST","PUT","DELETE","OPTIONS"));c.setAllowedHeaders(List.of("Authorization","Content-Type"));var source=new UrlBasedCorsConfigurationSource();source.registerCorsConfiguration("/api/**",c);return source;}
+}

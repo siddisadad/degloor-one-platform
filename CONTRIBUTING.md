@@ -1,0 +1,3 @@
+# Team collaboration
+
+Use `main` as the reviewed integration branch; create `feature/<ticket>-<short-description>` branches. Create a pull request for every change, with requirement IDs, tests, screenshots for UI changes, and migration notes. Merge only after CI and review. Update API contracts before breaking changes. Do not commit secrets, real customer data, generated caches, or build artifacts. Apply new Flyway migrations instead of editing an already deployed migration. Cross-module calls must be explicit; do not bypass authorization and ownership checks. Record new architecture decisions in docs.

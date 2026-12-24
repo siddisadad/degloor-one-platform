@@ -1,0 +1,41 @@
+package in.degloorone.platform.business;
+import java.sql.*;
+import java.util.*;
+import org.springframework.jdbc.core.*;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.http.HttpStatus;
+@Service
+public class BusinessService {
+    private final JdbcTemplate db;
+    public BusinessService(JdbcTemplate db){this.db=db;}
+    public enum Decision { APPROVED, REJECTED, CHANGES_REQUESTED }
+    public record City(UUID id,String name,String state,String country){}
+    public record PublicBusiness(UUID id,UUID cityId,String name,String category,String area,String address,String description,boolean verified){}
+    public record OwnBusiness(UUID id,UUID ownerId,UUID cityId,String name,String category,String area,String address,String description,String status,String reviewNote){}
+    private static final RowMapper<OwnBusiness> OWN=(r,n)->new OwnBusiness(r.getObject("id",UUID.class),r.getObject("owner_id",UUID.class),r.getObject("city_id",UUID.class),r.getString("name"),r.getString("category"),r.getString("area"),r.getString("address"),r.getString("description"),r.getString("status"),r.getString("review_note"));
+    private static final RowMapper<PublicBusiness> PUBLIC=(r,n)->new PublicBusiness(r.getObject("id",UUID.class),r.getObject("city_id",UUID.class),r.getString("name"),r.getString("category"),r.getString("area"),r.getString("address"),r.getString("description"),true);
+    public List<City> cities(){return db.query("SELECT * FROM cities ORDER BY name",(r,n)->new City(r.getObject("id",UUID.class),r.getString("name"),r.getString("state"),r.getString("country")));}
+    public static int offset(int page,int size){if(page<0||page>10000||size<1||size>100)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid pagination");return page*size;}
+    public List<PublicBusiness> discover(UUID city,String category,String q,int page,int size){
+        if(q.length()>150||category.length()>80)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Search text too long");
+        return db.query("SELECT * FROM businesses WHERE status='APPROVED' AND (CAST(? AS uuid) IS NULL OR city_id=?) AND (?='' OR lower(category)=lower(?)) AND (?='' OR strpos(lower(name||' '||description||' '||category||' '||area),lower(?))>0) ORDER BY name,id LIMIT ? OFFSET ?",PUBLIC,city,city,category,category,q,q,size,offset(page,size));
+    }
+    public PublicBusiness publicById(UUID id){return db.query("SELECT * FROM businesses WHERE id=? AND status='APPROVED'",PUBLIC,id).stream().findFirst().orElseThrow(()->missing());}
+    public List<OwnBusiness> mine(UUID user){return db.query("SELECT * FROM businesses WHERE owner_id=? ORDER BY created_at DESC,id",OWN,user);}
+    public List<OwnBusiness> pending(int page,int size){return db.query("SELECT * FROM businesses WHERE status='PENDING' ORDER BY created_at,id LIMIT ? OFFSET ?",OWN,size,offset(page,size));}
+    private void cityExists(UUID city){if(Boolean.FALSE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM cities WHERE id=?)",Boolean.class,city)))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Unknown city");}
+    private OwnBusiness byId(UUID id){return db.query("SELECT * FROM businesses WHERE id=?",OWN,id).stream().findFirst().orElseThrow(()->missing());}
+    @Transactional public OwnBusiness submit(UUID user,BusinessController.Submit r){cityExists(r.cityId());UUID id=UUID.randomUUID();db.update("INSERT INTO businesses(id,owner_id,city_id,name,category,area,address,description) VALUES (?,?,?,?,?,?,?,?)",id,user,r.cityId(),r.name().strip(),r.category().strip(),r.area().strip(),r.address().strip(),Objects.requireNonNullElse(r.description(),""));return byId(id);}
+    @Transactional public OwnBusiness resubmit(UUID user,UUID id,BusinessController.Submit r){cityExists(r.cityId());int updated=db.update("UPDATE businesses SET city_id=?,name=?,category=?,area=?,address=?,description=?,status='PENDING',review_note=NULL,updated_at=now() WHERE id=? AND owner_id=? AND status IN ('REJECTED','CHANGES_REQUESTED','PENDING')",r.cityId(),r.name().strip(),r.category().strip(),r.area().strip(),r.address().strip(),Objects.requireNonNullElse(r.description(),""),id,user);if(updated==0)throw new ResponseStatusException(HttpStatus.CONFLICT,"Business cannot be resubmitted");return byId(id);}
+    @Transactional public OwnBusiness review(UUID actor,UUID id,BusinessController.Review r){
+        if(r.decision()!=Decision.APPROVED && (r.note()==null||r.note().isBlank()))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Review note required");
+        int count=db.update("UPDATE businesses SET status=?,review_note=?,updated_at=now() WHERE id=? AND status='PENDING' AND owner_id<>?",r.decision().name(),r.note(),id,actor);
+        if(count==0)throw new ResponseStatusException(HttpStatus.CONFLICT,"Business is not eligible for this review");
+        OwnBusiness business=byId(id);
+        if(r.decision()==Decision.APPROVED)db.update("INSERT INTO user_roles(user_id,role_name) VALUES (?,'BUSINESS_OWNER') ON CONFLICT DO NOTHING",business.ownerId());
+        db.update("INSERT INTO audit_logs(id,actor_id,action,entity_id,details) VALUES (?,?,?,?,?)",UUID.randomUUID(),actor,"BUSINESS_VERIFICATION",id,r.decision().name());return business;
+    }
+    private static ResponseStatusException missing(){return new ResponseStatusException(HttpStatus.NOT_FOUND,"Business not found");}
+}

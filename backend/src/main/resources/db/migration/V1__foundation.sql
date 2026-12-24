@@ -1,0 +1,14 @@
+CREATE TABLE cities (id uuid PRIMARY KEY, name varchar(100) NOT NULL, state varchar(100) NOT NULL, country varchar(100) NOT NULL, UNIQUE(name,state,country));
+INSERT INTO cities VALUES ('10000000-0000-4000-8000-000000000001','Degloor','Maharashtra','India');
+CREATE TABLE users (id uuid PRIMARY KEY, email varchar(254) NOT NULL UNIQUE, display_name varchar(100) NOT NULL, password_hash varchar(100) NOT NULL, active boolean NOT NULL DEFAULT true, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE roles (name varchar(40) PRIMARY KEY);
+INSERT INTO roles VALUES ('CUSTOMER'),('BUSINESS_OWNER'),('BUSINESS_STAFF'),('SERVICE_PROVIDER'),('DELIVERY_PARTNER'),('JOB_SEEKER'),('EMPLOYER'),('ADMIN'),('SUPER_ADMIN');
+CREATE TABLE user_roles (user_id uuid REFERENCES users(id), role_name varchar(40) REFERENCES roles(name), PRIMARY KEY(user_id,role_name));
+CREATE TABLE sessions (id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES users(id), access_hash char(64) NOT NULL UNIQUE, refresh_hash char(64) NOT NULL UNIQUE, access_expires_at timestamptz NOT NULL, refresh_expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX sessions_user_id ON sessions(user_id);
+CREATE TABLE businesses (id uuid PRIMARY KEY, owner_id uuid NOT NULL REFERENCES users(id), city_id uuid NOT NULL REFERENCES cities(id), name varchar(150) NOT NULL, category varchar(80) NOT NULL, area varchar(100) NOT NULL, address varchar(250) NOT NULL, description varchar(1000) NOT NULL DEFAULT '', status varchar(20) NOT NULL DEFAULT 'PENDING' CHECK(status IN ('PENDING','APPROVED','REJECTED','CHANGES_REQUESTED')), review_note varchar(500), created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX businesses_discovery ON businesses(city_id,status,category);
+CREATE INDEX businesses_owner ON businesses(owner_id);
+CREATE TABLE products (id uuid PRIMARY KEY, business_id uuid NOT NULL REFERENCES businesses(id), name varchar(150) NOT NULL, category varchar(80) NOT NULL, description varchar(1000) NOT NULL DEFAULT '', price numeric(12,2) NOT NULL CHECK(price>=0), in_stock boolean NOT NULL DEFAULT true, published boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX products_catalog ON products(business_id,published);
+CREATE TABLE audit_logs (id uuid PRIMARY KEY, actor_id uuid NOT NULL REFERENCES users(id), action varchar(80) NOT NULL, entity_id uuid NOT NULL, details varchar(500) NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
