@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import in.degloorone.platform.business.BusinessService;
 import in.degloorone.platform.delivery.DeliveryZones;
+import in.degloorone.platform.growth.GrowthService;
 import in.degloorone.platform.payment.PaymentSandbox;
 import in.degloorone.platform.notifications.NotificationService;
 import in.degloorone.platform.marketplace.MarketplaceController.*;
@@ -27,15 +28,15 @@ import org.springframework.web.server.ResponseStatusException;
 public class MarketplaceService {
     private final JdbcTemplate db;
     private final ObjectMapper json;
-    private final DeliveryZones zones;private final PaymentSandbox sandbox;private final NotificationService notifications;
-    public MarketplaceService(JdbcTemplate db,ObjectMapper json,DeliveryZones zones,PaymentSandbox sandbox,NotificationService notifications) { this.db=db;this.json=json;this.zones=zones;this.sandbox=sandbox;this.notifications=notifications; }
+    private final DeliveryZones zones;private final PaymentSandbox sandbox;private final NotificationService notifications;private final GrowthService growth;
+    public MarketplaceService(JdbcTemplate db,ObjectMapper json,DeliveryZones zones,PaymentSandbox sandbox,NotificationService notifications,GrowthService growth) { this.db=db;this.json=json;this.zones=zones;this.sandbox=sandbox;this.notifications=notifications;this.growth=growth; }
 
     public record CartItem(UUID id,UUID productId,UUID businessId,String businessName,String name,String variantLabel,
                            BigDecimal unitPrice,int quantity,boolean available) {}
-    public record Cart(List<CartItem> items,BigDecimal subtotal,String quote,boolean checkoutReady) {}
+    public record Cart(List<CartItem> items,BigDecimal subtotal,String quote,boolean checkoutReady,GrowthService.AppliedOffer appliedOffer,BigDecimal discountAmount,BigDecimal netSubtotal) {}
     public record OrderSummary(UUID id,UUID businessId,String businessName, String customerName,String fulfillment,
                                String status,BigDecimal subtotal,String paymentMethod,String paymentStatus,OffsetDateTime createdAt,
-                               String deliveryMode,BigDecimal deliveryFee,BigDecimal total,UUID deliveryId,String deliveryStatus) {}
+                               String deliveryMode,BigDecimal deliveryFee,BigDecimal total,UUID deliveryId,String deliveryStatus,UUID offerId,String offerTitle,BigDecimal discountAmount) {}
     public record OrderItem(UUID productId,String name,String variantLabel,BigDecimal unitPrice,int quantity) {}
     public record History(String status,OffsetDateTime at) {}
     public record Order(OrderSummary summary,JsonNode deliveryAddress,List<OrderItem> items,List<History> history) {}
@@ -55,7 +56,7 @@ public class MarketplaceService {
     private static final String SUMMARY_SQL="SELECT o.*,pay.method AS payment_method,pay.status AS payment_status,d.id AS delivery_id,d.status AS delivery_status FROM orders o JOIN payments pay ON pay.order_id=o.id LEFT JOIN deliveries d ON d.order_id=o.id ";
     private static final RowMapper<OrderSummary> SUMMARY=(r,n)->new OrderSummary(r.getObject("id",UUID.class),
         r.getObject("business_id",UUID.class),r.getString("business_name"),r.getString("customer_name"),r.getString("fulfillment"),
-        r.getString("status"),r.getBigDecimal("subtotal"),r.getString("payment_method"),r.getString("payment_status"),r.getObject("created_at",OffsetDateTime.class),r.getString("delivery_mode"),r.getBigDecimal("delivery_fee"),r.getBigDecimal("total"),r.getObject("delivery_id",UUID.class),r.getString("delivery_status"));
+        r.getString("status"),r.getBigDecimal("subtotal"),r.getString("payment_method"),r.getString("payment_status"),r.getObject("created_at",OffsetDateTime.class),r.getString("delivery_mode"),r.getBigDecimal("delivery_fee"),r.getBigDecimal("total"),r.getObject("delivery_id",UUID.class),r.getString("delivery_status"),r.getObject("offer_id",UUID.class),r.getString("offer_title"),r.getBigDecimal("discount_amount"));
     private static ResponseStatusException error(HttpStatus status,String message){return new ResponseStatusException(status,message);}
     private static ResponseStatusException conflict(String message){return error(HttpStatus.CONFLICT,message);}
     private static ResponseStatusException missing(){return error(HttpStatus.NOT_FOUND,"Item or order not found");}
@@ -77,15 +78,19 @@ public class MarketplaceService {
         try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));}
         catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}
     }
-    private static Cart view(List<Line> lines){
+    private Cart view(List<Line> lines,boolean checkout){
         List<CartItem> items=lines.stream().map(l->new CartItem(l.id(),l.product().id(),l.product().businessId(),l.product().businessName(),
             l.product().name(),l.product().variantLabel(),l.product().price(),l.quantity(),l.product().canBuy(l.quantity()))).toList();
         BigDecimal subtotal=items.stream().map(i->i.unitPrice().multiply(BigDecimal.valueOf(i.quantity()))).reduce(ZERO,BigDecimal::add);
-        String quote=digest(items.stream().map(i->i.id()+":"+i.productId()+":"+i.quantity()+":"+i.unitPrice().toPlainString()+":"+i.name().length()+":"+i.name()+":"+i.variantLabel().length()+":"+i.variantLabel()).reduce("",(a,b)->a+"|"+b));
+        String quoteData=items.stream().map(i->i.id()+":"+i.productId()+":"+i.quantity()+":"+i.unitPrice().toPlainString()+":"+i.name().length()+":"+i.name()+":"+i.variantLabel().length()+":"+i.variantLabel()).reduce("",(a,b)->a+"|"+b);
         boolean ready=!items.isEmpty()&&items.stream().allMatch(CartItem::available)&&items.stream().map(CartItem::businessId).distinct().count()==1;
-        return new Cart(items,subtotal,quote,ready);
+        GrowthService.AppliedOffer offer=null;
+        if(ready){UUID business=items.getFirst().businessId();if(checkout)growth.lockCheckout(business);offer=growth.bestOffer(business,subtotal);}
+        BigDecimal discount=offer==null?ZERO:offer.discount();
+        String quote=digest(quoteData+(offer==null?"":"|offer:"+offer.id()+":"+discount.toPlainString()));
+        return new Cart(items,subtotal,quote,ready,offer,discount,subtotal.subtract(discount));
     }
-    public Cart cart(UUID user){return view(lines(user,false));}
+    public Cart cart(UUID user){return view(lines(user,false),false);}
 
     @Transactional public Cart add(UUID user,AddItem input){
         lockUser(user);
@@ -136,9 +141,9 @@ public class MarketplaceService {
         }
         if(payment==PaymentMethod.UPI_SANDBOX)sandbox.requireEnabled();
         List<Line> lines=lines(user,true);
-        Cart cart=view(lines);
+        Cart cart=view(lines,true);
         if(!cart.checkoutReady())throw conflict("Cart is empty or contains unavailable products");
-        if(!cart.quote().equals(input.quote()))throw conflict("Prices or cart quantities changed. Review your cart and try again.");
+        if(!cart.quote().equals(input.quote()))throw conflict("Prices, offers or cart quantities changed. Review your cart and try again.");
         Product first=lines.getFirst().product();
         String address=null;DeliveryZones.Zone zone=null;BigDecimal fee=ZERO;
         if(input.fulfillment()==Fulfillment.DELIVERY){
@@ -156,8 +161,8 @@ public class MarketplaceService {
         if(fee.compareTo(expected)!=0)throw conflict("Delivery fee changed. Review the delivery quote.");
         UUID order=UUID.randomUUID();
         String customer=db.queryForObject("SELECT display_name FROM users WHERE id=?",String.class,user);
-        db.update("INSERT INTO orders(id,customer_id,business_id,business_name,customer_name,fulfillment,address_snapshot,subtotal,status,idempotency_key,request_fingerprint,delivery_mode,delivery_fee) VALUES (?,?,?,?,?,?,CAST(? AS jsonb),?,'PLACED',?,?,?,?)",
-            order,user,first.businessId(),first.businessName(),customer,input.fulfillment().name(),address,cart.subtotal(),input.idempotencyKey(),fingerprint,mode.name(),fee);
+        db.update("INSERT INTO orders(id,customer_id,business_id,business_name,customer_name,fulfillment,address_snapshot,subtotal,status,idempotency_key,request_fingerprint,delivery_mode,delivery_fee,offer_id,offer_title,discount_amount) VALUES (?,?,?,?,?,?,CAST(? AS jsonb),?,'PLACED',?,?,?,?,?,?,?)",
+            order,user,first.businessId(),first.businessName(),customer,input.fulfillment().name(),address,cart.subtotal(),input.idempotencyKey(),fingerprint,mode.name(),fee,cart.appliedOffer()==null?null:cart.appliedOffer().id(),cart.appliedOffer()==null?null:cart.appliedOffer().title(),cart.discountAmount());
         for(Line line:lines){
             Product product=line.product();boolean tracked=product.quantity()!=null;
             if(tracked){
@@ -168,7 +173,7 @@ public class MarketplaceService {
                 UUID.randomUUID(),order,product.id(),product.name(),product.variantLabel(),product.price(),line.quantity(),tracked);
         }
         db.update("INSERT INTO payments(order_id,method,status,amount) VALUES (?,?,'PENDING',?)",
-            order,payment==PaymentMethod.UPI_SANDBOX?"UPI_SANDBOX":input.fulfillment()==Fulfillment.DELIVERY?"CASH_ON_DELIVERY":"CASH_ON_PICKUP",cart.subtotal().add(fee));
+            order,payment==PaymentMethod.UPI_SANDBOX?"UPI_SANDBOX":input.fulfillment()==Fulfillment.DELIVERY?"CASH_ON_DELIVERY":"CASH_ON_PICKUP",cart.netSubtotal().add(fee));
         if(zone!=null){
             UUID delivery=UUID.randomUUID();
             db.update("INSERT INTO deliveries(id,order_id,zone_id,zone_name,status) VALUES (?,?,?,?,'CREATED')",delivery,order,zone.id(),zone.name());

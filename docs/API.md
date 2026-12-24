@@ -1,4 +1,4 @@
-# API contract — development increment 0.6.0
+# API contract — development increment 0.7.0
 
 Base `/api/v1`. JSON. Successful authenticated calls use `Authorization: Bearer <accessToken>`; roles and ownership derive from server-side identity. Errors contain `code`, `message`, `traceId` (error occurrence ID; full correlation tracing pending), `fieldErrors`.
 
@@ -86,7 +86,7 @@ To upload a photo, send `multipart/form-data` with part named `file`, e.g. from 
 
 Cart add uses `{"productId":"<product UUID>","quantity":1}` (1–99). Adding the same product increments its quantity; PUT uses `{"quantity":2}` to replace it. DELETE removes the cart item, not the product. A cart contains one business and at most 50 distinct products. Response:
 ```json
-{"items":[{"id":"<cart item UUID>","productId":"<product UUID>","businessId":"<business UUID>","businessName":"Example shop","name":"Example item","variantLabel":"500 g","unitPrice":50.00,"quantity":2,"available":true}],"subtotal":100.00,"quote":"<64-character server quote>","checkoutReady":true}
+{"items":[{"id":"<cart item UUID>","productId":"<product UUID>","businessId":"<business UUID>","businessName":"Example shop","name":"Example item","variantLabel":"500 g","unitPrice":50.00,"quantity":2,"available":true}],"subtotal":100.00,"quote":"<64-character server quote>","checkoutReady":true,"appliedOffer":null,"discountAmount":0.00,"netSubtotal":100.00}
 ```
 Unavailable products can be removed. Adding another business or invalid stock returns 409. The server computes the quote and prices; client amounts are not trusted. On conflict fetch cart again, review current total and submit a new checkout.
 
@@ -96,7 +96,7 @@ Checkout body:
 ```
 For pickup send `"fulfillment":"PICKUP","addressId":null`. Delivery address must belong to the customer and match the business city; PIN is format-validated but no geocoding/zone check is implemented. Cash method is derived from fulfillment. A reused key with different checkout fields returns 409; same key and fields returns the existing order (possibly with a later status), even if cart is empty. Use the same UUID when retrying an uncertain request; do not send a new key until intentionally starting a different checkout.
 
-Summaries contain `id,businessId,businessName,customerName,fulfillment,status,subtotal,paymentMethod,paymentStatus,createdAt`. Detail is `{summary,deliveryAddress,items,history}`. Delivery address is the order snapshot, null for pickup; item snapshots contain `productId,name,variantLabel,unitPrice,quantity`, history entries contain `status,at`. List endpoints accept page (zero based) and size (1–100). Other-customer order IDs and wrong-business order IDs return 404; a non-owner business order request returns 403. Payment status is separate from order status; merchandise subtotal is the cash amount due, no tax/fee calculation or online processing.
+Summaries contain `id,businessId,businessName,customerName,fulfillment,status,subtotal,paymentMethod,paymentStatus,createdAt`. Detail is `{summary,deliveryAddress,items,history}`. Delivery address is the order snapshot, null for pickup; item snapshots contain `productId,name,variantLabel,unitPrice,quantity`, history entries contain `status,at`. List endpoints accept page (zero based) and size (1–100). Other-customer order IDs and wrong-business order IDs return 404; a non-owner business order request returns 403. Payment status is separate from order status; V3 used the merchandise subtotal as the cash amount due; V4 adds delivery fee and V7 adds basket discount. See the current checkout contract below.
 
 Business order status request: `{"status":"ACCEPTED","cashCollected":false}`. Permitted transitions:
 
@@ -113,7 +113,7 @@ Completion requires `cashCollected:true` and records COLLECTED; all other action
 
 ## v0.4.0 payment and delivery extension
 
-Checkout adds optional `deliveryMode` (`PICKUP`, `BUSINESS_DELIVERY`, `PLATFORM_DELIVERY`), `paymentMethod` (`CASH`, `UPI_SANDBOX`) and `expectedDeliveryFee` (decimal ₹). Existing requests retain cash and pickup/business delivery with zero separate fee; same request/idempotency key from V3 keeps replay compatibility. For platform delivery use fulfillment DELIVERY, an owned same-city delivery address with an active configured PIN, and the current fee from `GET /delivery/options?addressId=...`. Stale fee or unavailable zone returns 409, missing platform fee 400. Server calculates total = merchandise subtotal + delivery fee. Order summary now includes deliveryMode, deliveryFee, total, deliveryId and deliveryStatus (null for non-platform orders). No taxes or additional charges.
+Checkout adds optional `deliveryMode` (`PICKUP`, `BUSINESS_DELIVERY`, `PLATFORM_DELIVERY`), `paymentMethod` (`CASH`, `UPI_SANDBOX`) and `expectedDeliveryFee` (decimal ₹). Existing requests retain cash and pickup/business delivery with zero separate fee; same request/idempotency key from V3 keeps replay compatibility. For platform delivery use fulfillment DELIVERY, an owned same-city delivery address with an active configured PIN, and the current fee from `GET /delivery/options?addressId=...`. Stale fee or unavailable zone returns 409, missing platform fee 400. V4 calculated total = merchandise subtotal + delivery fee; V7 subtracts any applied basket discount. Order summary now includes deliveryMode, deliveryFee, total, deliveryId and deliveryStatus (null for non-platform orders). No taxes or additional charges.
 
 ```json
 {"idempotencyKey":"<UUID>","quote":"<server cart quote>","fulfillment":"DELIVERY","addressId":"<owned address UUID>","deliveryMode":"PLATFORM_DELIVERY","paymentMethod":"UPI_SANDBOX","expectedDeliveryFee":15.00}
@@ -294,3 +294,58 @@ Vacancy body: `{"title":"Example position","category":"Retail","area":"Example a
 Apply body `{"coverNote":"Optional, up to 1000 characters","consent":true}`. Explicit true required. Unique (job, seeker); same normalized cover note returns same application, differing retry returns 409; no repeat application even after withdrawal. Eligibility: job published, approved active employer, deadline inclusive, unfilled position, private profile exists, not own employer. Candidate snapshot contains name, phone, cityName, skills, education, experienceYears and summary; profile edits never change previous applications. Application DTO includes id/jobId/jobTitle/employerName/jobStatus/status/candidate/coverNote/createdAt/history. Only respective candidate and employer can read it; administrators see aggregate counts, not candidate records. Withdrawn employer view has null candidate and coverNote; candidate retains snapshot. Prior disclosure cannot be revoked.
 
 Status body `{"status":"SHORTLISTED"}`. Employer APPLIED → SHORTLISTED → INTERVIEW or HIRED; INTERVIEW → HIRED; any active application may be rejected. Candidate may WITHDRAWN from any active state. HIRED/REJECTED/WITHDRAWN terminal; same-state retry does not add history. Vacancy row is locked before application row; existing applications can continue on closed/expired jobs, but removed jobs freeze recruitment except rejection or withdrawal. HIRED cannot exceed vacancy limit. Application history and notification are transactional; no job contact or candidate info in inbox text. Approval alerts are opt-in, city/category matched, globally preference-aware and duplicate-safe. All list endpoints default page 0 and size 20, max 100.
+
+## v0.7.0 business growth
+
+### Offers and checkout
+
+| Method | Path | Authorization | Response |
+|---|---|---|---|
+| GET | /offers | public | current eligible-business live offers, optional cityId/businessId/page/size |
+| GET | /businesses/{id}/offers/mine | approved owner | own paginated campaigns including scheduled, paused, expired, removed |
+| POST | /businesses/{id}/offers | approved owner | 201 scheduled offer |
+| PUT | /businesses/{business}/offers/{id}/status | approved owner | ACTIVE or PAUSED |
+| GET | /admin/offers | admin | paginated campaign queue, optional status |
+| POST | /admin/offers/{id}/remove | admin | terminal REMOVED with required audit note |
+
+Offer body: `{"title":"Example basket offer","description":"Optional public description","discountType":"PERCENT","discountValue":10,"minimumSubtotal":100,"startsAt":"2026-12-25T10:00:00+05:30","endsAt":"2026-12-30T18:00:00+05:30"}` (dates are examples; choose valid current/future times). Type PERCENT is positive and at most 90%; FIXED INR value positive and strictly less than minimum subtotal. Minimum nonnegative, values max two fractional digits. Start within past 1 day to next 180 days, end in future, duration at most 90 days. Approved owner may create up to 50 unexpired nonremoved offers; terms immutable; pause/create replacement rather than edit. Owner status body `{"status":"PAUSED"}`; expired offers cannot resume; admin removal body `{"note":"Moderation reason"}`. Public list has active, currently scheduled offers of approved/active businesses; minimum basket eligibility is checked only on cart. No codes, stacking, redemption quotas or hidden price changes.
+
+Current cart fields: existing items/subtotal/quote/checkoutReady plus appliedOffer (null, or `{"id":"<offer UUID>","title":"Example basket offer","discount":10.00}`), discountAmount and netSubtotal. Subtotal remains gross merchandise. Single largest eligible monetary discount selected, ties deterministic by UUID; rounded half-up to two decimals, positive basket retains at least INR 0.01. Zero-priced/zero-effective-discount basket gets no offer. Server quote includes selected offer+discount (unchanged legacy quote if no offer). V7 checkout locks business row shared after inventory locks; offer mutation locks business row exclusively. Exact idempotent checkout replay returns stored order even after campaign removal. Changed best discount/offer yields 409 requiring fresh cart and customer confirmation.
+
+Order summaries add offerId, offerTitle and discountAmount. Order item prices remain gross snapshots. Total and payment.amount are `subtotal - discountAmount + deliveryFee`; delivery fee never discounted. Offer snapshots are immutable and a cancellation does not change historical discount or fee amounts. V7 replaces the derived total expression; existing V1–V6 orders retain their amounts because discount defaults to zero. No refunds or real gateway added.
+
+### Featured placement and plan metadata
+
+| Method | Path | Authorization | Response |
+|---|---|---|---|
+| GET | /featured | public | current placements, optional cityId/page/size |
+| GET | /admin/featured | admin | all paginated placements |
+| POST | /admin/featured | admin | schedule/upsert business or product target |
+| PUT | /admin/featured/{id}/status | admin | active flag update |
+| GET | /subscription-plans | public | active plan metadata |
+| GET | /admin/subscription-plans | admin | all plan metadata |
+| PUT | /admin/subscription-plans/{code} | admin | upsert plan metadata |
+| GET | /businesses/{id}/subscription | approved owner | effective plan and assignment snapshot |
+| GET | /admin/businesses/{id}/subscription | admin | same for approved business |
+| PUT | /admin/businesses/{id}/subscription | admin | replace manual assignment |
+| GET | /admin/growth/businesses | admin | paginated approved business references, optional q |
+
+Feature body `{"businessId":"<approved business UUID>","productId":"<published owned product UUID>","startsAt":"<ISO offset datetime>","endsAt":"<ISO offset datetime>"}`; omit productId for the entire business. Same time window constraints as offers. Unique business/product target (including null), upsert extends/replaces schedule and activates; body `{"active":false}` pauses. Public result contains business and optional product names/price/stock, city, scheduled window and active flag; public visibility requires live schedule, approved active business and published matching product. Explicitly labelled placement, not paid placement or organic ranking change.
+
+Plan code uppercase alphanumeric/underscore, max 30, starts with letter. Body `{"name":"Growth","description":"Proposed business tools","monthlyPrice":null,"active":true}`. Price optional reference INR/month; FREE remains active and zero-priced. Initial FREE/GROWTH/PRO, latter unpriced. Assignment body `{"planCode":"GROWTH","startsOn":"YYYY-MM-DD","endsOn":"YYYY-MM-DD"}`. Inclusive IST dates; today through 90 days ahead, duration at most 366 calendar days. Admin replaces current assignment (one per business) with name/price snapshot and audit entry; future/expired assignment falls back to FREE until effective, plan deactivation prevents new assignments but does not retroactively change snapshot. No payment, entitlements, SaaS invoice, cancellation charge or auto-renewal.
+
+### Sales and customer engagement reporting
+
+| Method | Path | Authorization | Response |
+|---|---|---|---|
+| GET | /businesses/{id}/analytics | approved owner | order cohort dashboard for own business |
+| GET | /admin/growth/analytics | admin | platform cohort dashboard plus business performance |
+| GET | /businesses/{id}/reports/daily.csv | approved owner | daily aggregate CSV |
+| GET | /businesses/{id}/reports/products.csv | approved owner | top product snapshot CSV |
+| GET | /businesses/{id}/reports/campaigns.csv | approved owner | top campaign CSV |
+| GET | /admin/growth/reports/daily.csv | admin | platform daily CSV |
+| GET | /admin/growth/reports/products.csv | admin | platform top product CSV |
+| GET | /admin/growth/reports/campaigns.csv | admin | platform top campaign CSV |
+| GET | /admin/growth/reports/businesses.csv | admin | top business CSV |
+
+Optional `from=YYYY-MM-DD&to=YYYY-MM-DD` inclusive IST order creation dates. Both or neither; default past 30 calendar days including today; 1–90 days, no future end. Reports show **current** order/payment state of that creation cohort, not historical point-in-time state, settlement dates or accounting recognition. Consistent repeatable-read snapshot. Orders/cancelled/open include all cohort states. Sales aggregates count only COMPLETED with COLLECTED or SUCCESS payment. grossMerchandise=sum(subtotal), discounts=sum(discount_amount), netMerchandise=gross-discounts, deliveryFees separately, recordedCash and simulatedUpi=sum respective completed payment amounts including delivery fee; no representation of actual profit/revenue or bank settlement. distinctBuyers and repeatBuyers use completed paid orders (repeat means at least 2 in same cohort); averageNet uses completed paid count. Daily series includes zero days. Product rows grouped by product UUID and snapshot name/variant, gross **before** basket discount, quantity/count. Campaign rows show completed applied offers, discount and net merchandise. Admin business rows grouped by business UUID and snapshot name. Product/campaign/business tables and corresponding CSVs limited to top 100 by gross/net as applicable; daily CSV includes every selected date. Owner only sees own business; no customer IDs, names, phone/address or private candidate data; aggregate buyer counts only. CSV quotes strings, escapes quote characters and neutralizes formula-leading text; authenticated responses use no-store. Analytics no traffic/impression tracking, taxes, expenses, margins, actual payout or subscriber revenue.

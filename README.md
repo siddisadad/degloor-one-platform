@@ -1,7 +1,7 @@
 # DEGLOOR ONE
 **Everything Local. One App.** — Deshmukh Technologies LLP
 
-Single product monorepo, based on the twenty DEGLOOR ONE v1.0 specification documents. This is development increment 0.6.0, not a production release.
+Single product monorepo, based on the twenty DEGLOOR ONE v1.0 specification documents. This is development increment 0.7.0, not a production release.
 
 ## Start developing
 
@@ -83,6 +83,15 @@ V5 is additive and preserves V1–V4 data. Use only synthetic local test account
 
 Test with synthetic accounts only: candidate saves a profile and enables alerts, employer submits profile, admin approves employer, employer saves/submits vacancy, admin publishes, candidate applies, employer shortlists/interviews/hires and candidate checks application history. No actual recruitment, employer KYC, resume upload, messaging, interview scheduling, offer letters, payroll, external notifications or automatic candidate screening are provided.
 
+## New in v0.7.0 — Business growth and analytics
+
+- Approved business owners now have a **Business growth dashboard**: IST date-range order cohorts, completed paid orders, gross/discount/net merchandise, delivery fees, average basket, recorded cash and simulated UPI separated, unique/repeat completed-order buyers, daily trends, top product snapshots and campaign performance. No visitor tracking, profit, settlement or actual revenue claims.
+- Create scheduled business-wide percentage or fixed INR basket offers with minimum merchandise spend. Checkout automatically applies the single highest eligible discount (no stacking); offer changes/expiry produce a stale-quote conflict when the selected discount changes. Product prices and delivery fees are not altered. Order/payment totals and offer snapshots are persisted transactionally. Owners pause/resume, administrators remove offers; existing orders remain unchanged.
+- **Offers** navigation and discover/business pages show live promotions. Explicitly labelled, scheduled admin-managed featured business and product placements remain visible only while eligible (approved business, published product). No paid ranking, advertising billing or impression tracking.
+- Subscription foundation: Free, Growth and Pro plan catalogue, optional monthly INR reference price, manual administrative date-bounded assignment and owner view. Proposed paid tiers are initially unpriced. No purchase, payment, recurring billing, auto-renewal or feature gating.
+- **Operations → Business growth** contains platform-wide analytics, campaign moderation, featured placement scheduling and plan administration. Authenticated owners/admins can export aggregate daily, product and campaign CSVs; admin can additionally export business performance.
+- V7 preserves prior migrations and orders, adds discount snapshots, promotion/plan tables, and recomputes the derived total expression (historical orders have zero discounts). Run only with synthetic test data.
+
 ## Repository structure
 
 ```
@@ -101,4 +110,4 @@ compose.yaml            local PostgreSQL + API + web environment
 
 See [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) and [docs/API.md](docs/API.md). Run `mvn -f backend/pom.xml verify` and `cd web && npm test && npm run build`. Against a disposable running stack, export `APP_ADMIN_EMAIL` and `APP_ADMIN_PASSWORD` from your local `.env` safely, then `python3 scripts/smoke.py`. The smoke test deliberately creates test users and listings; do not run against a live environment. CI does these checks automatically once GitHub Actions executes.
 
-This development increment implements cart, orders, manual cash recording, the opt-in local payment sandbox, platform delivery coordination, local service requests, verified reviews, in-app notifications, support and employment. No live online payment processing, live courier service, refunds, service payments or external notification channels are implemented. Do not deploy it publicly. Before a pilot, implement rate limits, account recovery/email verification, secure client token persistence, admin MFA, session cleanup, telemetry, privacy policy, TLS, dependency scanning, and security/load testing. See the documentation for details.
+This development increment implements cart, orders, manual cash recording, the opt-in local payment sandbox, platform delivery coordination, local service requests, verified reviews, in-app notifications, support, employment, promotions and business analytics. No live online payment processing, live courier service, refunds, service payments, paid subscription billing or external notification channels are implemented. Do not deploy it publicly. Before a pilot, implement rate limits, account recovery/email verification, secure client token persistence, admin MFA, session cleanup, telemetry, privacy policy, TLS, dependency scanning, and security/load testing. See the documentation for details.

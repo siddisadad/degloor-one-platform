@@ -711,6 +711,163 @@ assert call('/job-applications/'+secondapp,token=rt)['candidate'] is None
 call('/admin/employment/summary',token=rt,expected=403)
 jobstats=call('/admin/employment/summary',token=admin);assert jobstats['approvedEmployers']>=1 and jobstats['applications']>=4 and jobstats['hired']>=1
 
+# Business growth v0.7: actual server-priced discounts, analytics, featured listings and plan metadata.
+from decimal import Decimal
+def dec(v): return Decimal(str(v))
+gb=call('/businesses','POST',{'name':'Growth fixture '+nonce,'cityId':city,'category':'Shopping','area':'Synthetic area','address':'Synthetic growth location','description':'Fixture only'},token,201)
+gbid=gb['id']
+call('/businesses/'+gbid+'/offers','POST',{},token,400)
+call('/admin/businesses/'+gbid+'/verification','POST',{'decision':'APPROVED'},admin)
+growth_product={**p,'name':'=SUM(1,2) '+nonce,'sku':'GROWTH-'+nonce,'variantGroup':'','variantLabel':'','stockQuantity':30,'price':100.25}
+gpid=call('/businesses/'+gbid+'/products','POST',growth_product,token,201)['id']
+gbase='/businesses/'+gbid
+assert call(gbase+'/analytics',token=token)['metrics']['orders']==0
+call(gbase+'/analytics',token=other,expected=403)
+call(gbase+'/analytics',expected=401)
+call('/admin/growth/analytics',token=token,expected=403)
+call(gbase+'/analytics?from=2000-01-01&to=2000-04-01',token=token,expected=400)
+call(gbase+'/analytics?from=2000-01-01',token=token,expected=400)
+assert any(b['id']==gbid for b in call('/admin/growth/businesses?q='+nonce,token=admin))
+call('/admin/growth/businesses',token=token,expected=403)
+
+# Featured records are admin scheduled, scoped to an approved business, and published products only.
+now=datetime.now(timezone.utc)
+starts=(now-timedelta(minutes=2)).isoformat(); ends=(now+timedelta(days=5)).isoformat()
+feature={'businessId':gbid,'startsAt':starts,'endsAt':ends}
+call('/admin/featured','POST',feature,token,403)
+call('/admin/featured','POST',{**feature,'productId':pid},admin,400)
+call('/admin/featured','POST',{**feature,'endsAt':starts},admin,400)
+bf=call('/admin/featured','POST',feature,admin); assert bf['productId'] is None
+assert call('/admin/featured','POST',feature,admin)['id']==bf['id']
+pf=call('/admin/featured','POST',{**feature,'productId':gpid},admin)
+def live_features():return call('/featured?cityId='+city+'&size=100')
+assert {bf['id'],pf['id']} <= {f['id'] for f in live_features()}
+assert next(f for f in live_features() if f['id']==pf['id'])['price']==100.25
+call('/products/'+gpid,'DELETE',token=token,expected=204)
+assert pf['id'] not in {f['id'] for f in live_features()}
+call('/products/'+gpid,'PUT',growth_product,token)
+call('/admin/featured/'+pf['id']+'/status','PUT',{'active':False},admin)
+assert pf['id'] not in {f['id'] for f in live_features()}
+call('/admin/featured/'+pf['id']+'/status','PUT',{'active':True},admin)
+assert pf['id'] in {f['id'] for f in live_features()}
+call('/admin/featured/'+bf['id']+'/status','PUT',{'active':False},admin)
+assert bf['id'] not in {f['id'] for f in live_features()}
+
+# Only administrative plan metadata/assignment; no real billing or gating.
+assert {x['code'] for x in call('/subscription-plans')} >= {'FREE','GROWTH','PRO'}
+assert call(gbase+'/subscription',token=token)['effectivePlanCode']=='FREE'
+call(gbase+'/subscription',token=other,expected=403)
+plan_code='TEST_'+nonce.upper()
+plan={'name':'Fixture plan','description':'Synthetic plan only','monthlyPrice':123.45,'active':True}
+call('/admin/subscription-plans/'+plan_code,'PUT',plan,token,403)
+call('/admin/subscription-plans/FREE','PUT',{**plan,'active':False},admin,400)
+call('/admin/subscription-plans/'+plan_code,'PUT',plan,admin)
+today=datetime.now(timezone(timedelta(hours=5,minutes=30))).date()
+assignment={'planCode':plan_code,'startsOn':today.isoformat(),'endsOn':(today+timedelta(days=20)).isoformat()}
+call('/admin/businesses/'+gbid+'/subscription','PUT',assignment,token,403)
+call('/admin/businesses/'+gbid+'/subscription','PUT',{**assignment,'endsOn':'2000-01-01'},admin,400)
+assigned=call('/admin/businesses/'+gbid+'/subscription','PUT',assignment,admin);assert assigned['effectivePlanCode']==plan_code and assigned['assignment']['monthlyPrice']==123.45
+call('/admin/subscription-plans/'+plan_code,'PUT',{**plan,'monthlyPrice':999,'active':False},admin)
+assert call(gbase+'/subscription',token=token)['assignment']['monthlyPrice']==123.45
+assert plan_code not in {x['code'] for x in call('/subscription-plans')}
+call('/admin/businesses/'+gbid+'/subscription','PUT',assignment,admin,400)
+assert call('/admin/businesses/'+gbid+'/subscription',token=admin)['effectivePlanCode']==plan_code
+
+# Offer terms are immutable; highest eligible single basket discount, with server quote validation.
+offer_body={'title':'Synthetic ten percent '+nonce,'description':'Fixture offer','discountType':'PERCENT','discountValue':10,'minimumSubtotal':0,'startsAt':starts,'endsAt':ends}
+call(gbase+'/offers','POST',offer_body,other,403)
+call(gbase+'/offers','POST',{**offer_body,'discountValue':91},token,400)
+call(gbase+'/offers','POST',{**offer_body,'discountType':'FIXED','discountValue':20,'minimumSubtotal':20},token,400)
+call(gbase+'/offers','POST',{**offer_body,'endsAt':starts},token,400)
+call(gbase+'/offers/mine',token=other,expected=403)
+assert call('/offers?businessId='+gbid)==[]
+cart=call('/cart/items','POST',{'productId':gpid,'quantity':1},other,201);assert cart['subtotal']==100.25 and cart['discountAmount']==0 and cart['appliedOffer'] is None
+plain_quote=checkout_body(cart,'PICKUP',None)
+percent=call(gbase+'/offers','POST',offer_body,token,201);percent_id=percent['id']
+fixed=call(gbase+'/offers','POST',{**offer_body,'title':'Synthetic fixed '+nonce,'discountType':'FIXED','discountValue':20,'minimumSubtotal':100},token,201);fixed_id=fixed['id']
+future=call(gbase+'/offers','POST',{**offer_body,'title':'Future fixture','discountValue':80,'startsAt':(now+timedelta(days=1)).isoformat()},token,201)
+threshold=call(gbase+'/offers','POST',{**offer_body,'title':'Threshold fixture','discountValue':80,'minimumSubtotal':200},token,201)
+assert {o['id'] for o in call('/offers?businessId='+gbid)}=={percent_id,fixed_id,threshold['id']}
+assert len(call(gbase+'/offers/mine',token=token))==4
+call('/orders','POST',plain_quote,other,409)
+cart=call('/cart',token=other);assert cart['appliedOffer']['id']==fixed_id and cart['discountAmount']==20 and cart['netSubtotal']==80.25
+fixed_quote=checkout_body(cart,'PICKUP',None)
+call(gbase+'/offers/'+fixed_id+'/status','PUT',{'status':'PAUSED'},other,403)
+call(gbase+'/offers/'+fixed_id+'/status','PUT',{'status':'PAUSED'},token)
+call('/orders','POST',fixed_quote,other,409)
+cart=call('/cart',token=other);assert cart['appliedOffer']['id']==percent_id and cart['discountAmount']==10.03 and cart['netSubtotal']==90.22
+call(gbase+'/offers/'+fixed_id+'/status','PUT',{'status':'ACTIVE'},token)
+cart=call('/cart',token=other);assert cart['appliedOffer']['id']==fixed_id
+body=checkout_body(cart,'PICKUP',None)
+first_growth=call('/orders','POST',body,other,201);goid=first_growth['summary']['id'];s=first_growth['summary']
+assert s['offerId']==fixed_id and s['offerTitle']==fixed['title'] and s['subtotal']==100.25 and s['discountAmount']==20 and s['total']==80.25
+assert first_growth['items'][0]['unitPrice']==100.25
+call(gbase+'/offers/'+fixed_id+'/status','PUT',{'status':'PAUSED'},token)
+assert call('/orders','POST',body,other,201)['summary']['id']==goid
+assert call('/admin/payments/'+goid,token=admin)['payment']['amount']==80.25
+def finish_growth(order_id,cash=True):
+    for step in ('ACCEPTED','PREPARING','READY'):transition(order_id,step,business=gbid)
+    return transition(order_id,'COMPLETED',cash,business=gbid)
+finish_growth(goid)
+second_growth,_=buy(auth=other,product=gpid);assert second_growth['summary']['discountAmount']==10.03 and second_growth['summary']['total']==90.22
+finish_growth(second_growth['summary']['id'])
+if sandbox_enabled:
+    prepaid,_=buy(auth=other,product=gpid,method='UPI_SANDBOX');prepaid_id=prepaid['summary']['id'];assert prepaid['summary']['total']==90.22
+    attempt=payment_create(prepaid_id,other);assert attempt['amountMinor']==9022
+    call('/payments/sandbox/'+attempt['id']+'/simulate','POST',{'outcome':'SUCCESS'},other)
+    finish_growth(prepaid_id,False)
+# Discount never reduces configured delivery fee. Cancelling restores stock but is excluded from completed analytics.
+platform,_=buy(auth=other,product=gpid,mode='PLATFORM_DELIVERY',fee=15,address=zone_address);ps=platform['summary'];assert ps['discountAmount']==10.03 and ps['deliveryFee']==15 and ps['total']==105.22
+call('/orders/'+ps['id']+'/cancel','POST',token=other)
+# Removal is terminal for owner and leaves historical orders unchanged.
+call('/admin/offers/'+percent_id+'/remove','POST',{'note':'Fixture removal'},token,403)
+call('/admin/offers/'+percent_id+'/remove','POST',{'note':'Fixture removal'},admin)
+call(gbase+'/offers/'+percent_id+'/status','PUT',{'status':'ACTIVE'},token,409)
+assert percent_id not in {x['id'] for x in call('/offers?businessId='+gbid)}
+assert call('/orders/'+goid,token=other)['summary']['discountAmount']==20
+# Serialize checkout vs offer pause: either the locked old quote is honored or stale checkout is rejected.
+race=call(gbase+'/offers','POST',{**offer_body,'title':'Race fixture','discountValue':15},token,201)
+racecart=call('/cart/items','POST',{'productId':gpid,'quantity':1},third,201);assert racecart['discountAmount']==15.04
+racebody=checkout_body(racecart,'PICKUP',None)
+with ThreadPoolExecutor(max_workers=2) as pool:
+    job=pool.submit(call,'/orders','POST',racebody,third,(201,409))
+    pause=pool.submit(call,gbase+'/offers/'+race['id']+'/status','PUT',{'status':'PAUSED'},token,200)
+    rs,ro=job.result();assert pause.result()['status']=='PAUSED'
+if rs==201:
+    assert ro['summary']['discountAmount']==15.04
+    call('/orders/'+ro['summary']['id']+'/cancel','POST',token=third)
+else:
+    assert call('/cart',token=third)['discountAmount']==0
+    for i in call('/cart',token=third)['items']:call('/cart/items/'+i['id'],'DELETE',token=third,expected=204)
+# Analytics reconcile to paid completed order snapshots, not cancelled orders or simulated transactions as cash.
+report_q='?from='+(today-timedelta(days=1)).isoformat()+'&to='+datetime.now(timezone(timedelta(hours=5,minutes=30))).date().isoformat()
+dashboard=call(gbase+'/analytics'+report_q,token=token);m=dashboard['metrics'];completed=3 if sandbox_enabled else 2
+assert m['completedPaid']==completed and m['cancelled']==(2 if rs==201 else 1) and m['orders']==completed+m['cancelled']
+assert m['distinctBuyers']==1 and m['repeatBuyers']==1 and m['openOrders']==0
+assert dec(m['grossMerchandise'])==Decimal('100.25')*completed
+assert dec(m['discounts'])==Decimal('20')+Decimal('10.03')*(completed-1)
+assert dec(m['netMerchandise'])==Decimal('80.25')+Decimal('90.22')*(completed-1)
+assert dec(m['recordedCash'])==Decimal('170.47') and dec(m['simulatedUpi'])==Decimal('90.22' if sandbox_enabled else '0')
+assert sum(d['completedPaid'] for d in dashboard['daily'])==completed
+assert dashboard['products'][0]['productId']==gpid and dashboard['products'][0]['units']==completed
+assert {c['offerId'] for c in dashboard['campaigns']}=={fixed_id,percent_id}
+assert not dashboard['businesses']
+admin_report=call('/admin/growth/analytics'+report_q,token=admin);assert admin_report['metrics']['completedPaid']>=completed
+assert any(x['businessId']==gbid for x in admin_report['businesses'])
+call(gbase+'/reports/daily.csv',token=other,expected=403)
+call(gbase+'/reports/businesses.csv',token=token,expected=400)
+def csv_report(path,auth):
+    req=urllib.request.Request(base+path+report_q,headers={'Authorization':'Bearer '+auth})
+    with urllib.request.urlopen(req,timeout=10) as r:
+        assert r.status==200 and 'text/csv' in r.headers.get('Content-Type','') and r.headers.get('Cache-Control')=='no-store'
+        result=r.read().decode()
+    passed('PASS GET '+path+' (200 CSV)');return result
+csv_products=csv_report(gbase+'/reports/products.csv',token)
+assert "'=SUM(1,2) "+nonce in csv_products and 'gross_before_basket_discount_inr' in csv_products
+assert 'net_merchandise_inr' in csv_report(gbase+'/reports/daily.csv',token)
+assert fixed_id in csv_report(gbase+'/reports/campaigns.csv',token)
+assert gbid in csv_report('/admin/growth/reports/businesses.csv',admin)
+
 new=call('/auth/refresh','POST',{'refreshToken':owner['refreshToken']});call('/users/me',token=token,expected=401)
 call('/auth/refresh','POST',{'refreshToken':owner['refreshToken']},expected=401)
 call('/auth/logout','POST',token=new['accessToken'],expected=204);call('/users/me',token=new['accessToken'],expected=401)
