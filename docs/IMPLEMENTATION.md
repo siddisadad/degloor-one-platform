@@ -14,7 +14,7 @@
 
 ## Design decisions requiring product confirmation
 - Separate private monorepo for the modular redesign, not a change to the existing legacy repo.
-- Java 21 / Spring Boot 3.5.7, React 18 / Vite 5, Flutter, PostgreSQL 16, Flyway. Pin/upgrade dependencies after actual vulnerability scans and lockfile generation.
+- Java 21 / Spring Boot 3.5.7, React 18 / Vite 8, Flutter, PostgreSQL 16, Flyway. Pin/upgrade dependencies after actual vulnerability scans and lockfile generation.
 - Accounts register as CUSTOMER. Approval of a business adds BUSINESS_OWNER; resource access depends on actual ownership AND approved state, never on request role fields. Staff and other role flows are future work.
 - Local administrator provisioned from environment only on first startup; does not elevate existing non-admin accounts. Provisioning is a local development mechanism, not an operational admin invite flow.
 - Short-lived 15-minute opaque access tokens and 7-day rotating refresh token stored hashed in DB; React holds session in RAM and currently requires re-login when access expires. A secure client refresh story is pending. Refresh reuse is rejected, but full refresh-family revocation and cleanup are not implemented.

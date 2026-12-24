@@ -5,7 +5,7 @@ Single product monorepo, based on the twenty DEGLOOR ONE v1.0 specification docu
 
 ## Start developing
 
-Install Git, Docker Desktop with Compose, Java 21 + Maven 3.9 (for native backend development), Node.js 22 (for web), and Flutter SDK (for mobile). Copy `.env.example` to `.env` and replace the example database password with a local development secret. If testing admin verification, supply a new local test administrator email and password (12+ characters, max 72 UTF-8 bytes). The bootstrap will refuse to elevate an existing non-admin account. Remove the bootstrap variables after successful initial provisioning. Do not commit `.env`.
+Install Git, Docker Desktop with Compose, Java 21 + Maven 3.9 (for native backend development), Node.js 22.12+ (for web), and Flutter SDK (for mobile). Copy `.env.example` to `.env` and replace the example database password with a local development secret. If testing admin verification, supply a new local test administrator email and password (12+ characters, max 72 UTF-8 bytes). The bootstrap will refuse to elevate an existing non-admin account. Remove the bootstrap variables after successful initial provisioning. Do not commit `.env`.
 
 ```sh
 cp .env.example .env
