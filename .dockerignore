@@ -1,0 +1,14 @@
+.git
+**/.env
+**/.env.*
+**/node_modules
+**/dist
+**/target
+**/build
+**/.dart_tool
+**/backups
+**/*.dump
+**/*.log
+mobile
+docs
+scripts

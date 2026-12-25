@@ -1,6 +1,6 @@
-# DEGLOOR ONE mobile — v0.9.0 development preview
+# DEGLOOR ONE mobile — v1.0.0 release candidate (not store-approved)
 
-One Flutter app for Android and iOS, integrated with the existing Java/Spring Boot v0.8 API and PostgreSQL. Start the disposable local stack from the repository root first.
+One Flutter app for Android and iOS, integrated with the compatible Java/Spring Boot API and PostgreSQL. Start the disposable local stack from the repository root first.
 
 ## Getting started
 
@@ -60,3 +60,6 @@ The opt-in test creates synthetic customers, businesses, orders and reviews and 
 Android: `flutter build apk --debug --dart-define=API_BASE=http://10.0.2.2:8080/api/v1` (requires SDK). iOS: run from Xcode or Flutter on macOS. Debug networking differs from release; release requires HTTPS. Native builds and device UI testing were not available in the implementation environment; Android CI includes a debug APK build attempt.
 
 The generated application IDs (`in.degloorone.degloor_one` on Android and `in.degloorone.degloorOne` on iOS) are provisional. Confirm the existing Play Console/App Store bundle IDs and approved signing keys before a store build or update. Release Android signing is intentionally unconfigured; iOS requires the organization's provisioning and signing configuration. Never commit signing credentials. Production rollout requires full device testing, accessibility, localizations, secure persistent session design if required, privacy and permissions review, observability, security/load testing, and real payment provider integration.
+
+
+For RC1 the package version is 1.0.0+10; it is not a signed store release. Confirm the approved production domain and prior app identity/signing before building an Android AAB or iOS archive. Use an explicit HTTPS API base; do not embed test accounts, sandbox credentials or secrets. See ../docs/RELEASE_READINESS.md for native and launch gates.

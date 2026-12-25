@@ -1,7 +1,7 @@
 # DEGLOOR ONE
 **Everything Local. One App.** — Deshmukh Technologies LLP
 
-Single product monorepo, based on the twenty DEGLOOR ONE v1.0 specification documents. This is development increment 0.9.0 (mobile integration preview), not a production release. The backend and web retain the compatible v0.8.0 implementation.
+Single product monorepo, based on the twenty DEGLOOR ONE v1.0 specification documents. This is Version 1.0.0 release candidate 1 (production-readiness and deployment foundation), not an official public launch. API contracts and original specifications are preserved; native application version metadata is 1.0.0+10.
 
 ## Start developing
 
@@ -114,6 +114,14 @@ Test with synthetic accounts only: candidate saves a profile and enables alerts,
 
 See [mobile setup](mobile/README.md) and [validation](docs/VALIDATION.md) for the verified scope.
 
+## New in v1.0.0 — Production readiness, deployment and official launch (RC1)
+
+- Dedicated production deployment using a compiled React build behind a Caddy HTTPS reverse proxy. The database and API are not host-published; only the edge listens publicly. Existing development Compose remains available.
+- Fail-closed production configuration: no payment simulation or persistent bootstrap credentials, strict HTTPS origin, explicit direct trusted proxy, independent restricted database role, Flyway clean disabled and readiness only after valid initial administrator.
+- Separate loopback-only, transactional one-time SUPER_ADMIN provisioning, then a normal serving process with no bootstrap secrets. Server-side request correlation, privacy-minimizing status/latency logs, API no-store, readiness/liveness, edge security headers and request limits.
+- Deployment preflight validator, production-specific container builds, a disposable production-profile CI job with restore drill and dependency monitoring configuration. No automatic production publishing.
+- Version 1.0.0 RC1 is a **launch candidate**. Read [production deployment](docs/PRODUCTION_DEPLOYMENT.md) and [release gates](docs/RELEASE_READINESS.md). Do not publish until infrastructure, TLS, backup/restore, device signing and device tests, UAT, security/privacy and approval gates are satisfied. Cash-only is the current production-safe checkout scope; live digital payments and push notifications remain gated.
+
 ## Repository structure
 
 ```
@@ -122,7 +130,8 @@ web/                    React + Vite, customer / business / admin experiences
 mobile/                 Flutter mobile client and Android/iOS projects
 backend/src/main/resources/db/migration/  PostgreSQL versioned schema
 docs/specifications/     20 original v1.0 source documents
-docs/                   implementation scope, API contracts and roadmap
+docs/                   implementation scope, API contracts, production runbooks
+deployment/             production Compose, Caddy edge and DB initialization
 scripts/                disposable-stack smoke test
 .github/workflows/      CI build, tests and analysis
 compose.yaml            local PostgreSQL + API + web environment

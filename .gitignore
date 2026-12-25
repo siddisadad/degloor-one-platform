@@ -20,3 +20,10 @@ __pycache__/
 *.dump.sha256
 *.dump.partial.*
 backups/
+
+!deployment/.env.production.example
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+key.properties

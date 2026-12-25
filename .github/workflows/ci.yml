@@ -3,8 +3,12 @@ on:
   push:
     branches: [main, develop]
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   backend:
     runs-on: ubuntu-latest
@@ -87,6 +91,8 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Production npm dependency audit
+        run: npm audit --omit=dev --audit-level=high
   mobile:
     runs-on: ubuntu-latest
     defaults:
@@ -103,3 +109,69 @@ jobs:
       - run: flutter test --no-pub
       - name: Android debug build
         run: flutter build apk --debug --dart-define=API_BASE=http://10.0.2.2:8080/api/v1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: degloor-one-android-debug-not-for-release
+          path: mobile/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+  production:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      COMPOSE_PROJECT_NAME: degloorone-rc-ci
+      COMPOSE_FILE: deployment/compose.production.yaml:deployment/compose.production.ci.yaml
+      APP_ADMIN_EMAIL: admin-rc-ci@example.invalid
+      APP_ADMIN_PASSWORD: ci-fixture-admin-password-long
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preflight tests and disposable deployment environment
+        run: |
+          python3 -m unittest discover -s scripts/operations -p 'test_*.py'
+          umask 077
+          cat > .env <<EOF
+          APP_PRODUCTION_DOMAIN=launch.degloorone.example.com
+          ACME_EMAIL=ops@example.invalid
+          POSTGRES_ADMIN_PASSWORD=$(openssl rand -hex 32)
+          APP_DB_PASSWORD=$(openssl rand -hex 32)
+          APP_RATE_LIMIT_API_PER_MINUTE=1200
+          APP_RATE_LIMIT_AUTH_PER_MINUTE=60
+          EOF
+          python3 scripts/operations/production_preflight.py .env
+          docker compose config --quiet
+      - name: Build release candidate images
+        run: docker compose build
+      - name: Validate HTTPS edge configuration (no public traffic)
+        run: docker compose run --rm --no-deps --entrypoint caddy edge validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      - name: Provision fixture admin in isolated process
+        run: |
+          docker compose up -d --wait db
+          docker compose run --rm --no-deps \
+            -e APP_PROVISIONING_ONLY=true -e SERVER_ADDRESS=127.0.0.1 \
+            -e APP_ADMIN_EMAIL -e APP_ADMIN_PASSWORD -e APP_ADMIN_ROLE=SUPER_ADMIN api
+      - name: Verify serving production profile and API
+        run: |
+          docker compose up -d --wait api
+          RELEASE_BASE=http://127.0.0.1:18090 python3 scripts/production_smoke.py
+          API_BASE=http://127.0.0.1:18090/api/v1 python3 scripts/smoke.py
+      - name: Backup and isolated recovery drill of synthetic database
+        run: |
+          DB_ID=$(docker compose ps -q db)
+          docker cp scripts/operations/backup.sh "$DB_ID:/tmp/backup.sh"
+          docker cp scripts/operations/restore-to-empty.sh "$DB_ID:/tmp/restore.sh"
+          docker compose exec -T db bash -ceu '
+            umask 077
+            export PGUSER="$POSTGRES_USER" PGDATABASE="$POSTGRES_DB"
+            bash /tmp/backup.sh /tmp/fixture.dump
+            createdb --username "$PGUSER" recovery_ci
+            export PGDATABASE=recovery_ci
+            bash /tmp/restore.sh /tmp/fixture.dump recovery_ci
+            test "$(psql -Atc "SELECT count(*) FROM flyway_schema_history WHERE success")" = "8"
+            test "$(psql -Atc "SELECT count(*) > 0 FROM users")" = "t"
+          '
+      - name: Collect synthetic logs and destroy CI stack
+        if: always()
+        run: |
+          docker compose logs --no-color || true
+          docker compose down -v --remove-orphans || true

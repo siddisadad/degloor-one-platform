@@ -1,0 +1,67 @@
+package in.degloorone.platform.config;
+
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.Set;
+import org.springframework.context.ApplicationContextInitializer;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
+
+/** Fail before creating application beans or applying Flyway migrations. */
+public final class ProductionGuard implements ApplicationContextInitializer<ConfigurableApplicationContext> {
+    @Override public void initialize(ConfigurableApplicationContext context) {
+        validate(context.getEnvironment());
+    }
+    static void validate(Environment env) {
+        if (!env.acceptsProfiles(Profiles.of("production"))) return;
+        require(env.getProperty("spring.flyway.enabled", Boolean.class, true)
+                && env.getProperty("spring.flyway.clean-disabled", Boolean.class, true)
+                && env.getProperty("spring.flyway.user", "").isBlank()
+                && env.getProperty("spring.flyway.password", "").isBlank()
+                && env.getProperty("spring.flyway.url", "").isBlank(), "Flyway must use the restricted datasource with clean disabled");
+        require(!env.getProperty("app.payment-sandbox-enabled", Boolean.class, false)
+            && env.getProperty("app.payment-sandbox-secret", "").isEmpty(), "Payment simulation must be disabled and its secret unset");
+        require("none".equals(env.getProperty("server.forward-headers-strategy", "")), "Untrusted forwarded headers must stay disabled");
+        require(validOrigin(env.getProperty("app.cors-origin", "")), "Set APP_CORS_ORIGIN to a single public HTTPS origin");
+        String dbUser = env.getProperty("spring.datasource.username", "");
+        String password = env.getProperty("spring.datasource.password", "");
+        require(dbUser.matches("[a-z][a-z0-9_]{2,62}") && !Set.of("postgres", "root", "admin").contains(dbUser), "Set a dedicated application database role");
+        require(secret(password, 32), "Set a distinct database password of at least 32 characters; no example values");
+        require(TrustedClientAddress.literal(env.getProperty("app.trusted-proxy-ip", "")) != null, "Set APP_TRUSTED_PROXY_IP to the direct edge proxy IP");
+        boolean provisioning = env.getProperty("app.provisioning-only", Boolean.class, false);
+        String adminEmail = env.getProperty("app.admin-email", "");
+        String adminPassword = env.getProperty("app.admin-password", "");
+        if (provisioning) {
+            require("127.0.0.1".equals(env.getProperty("server.address", "")), "Provisioning must bind to loopback only");
+            require(adminEmail.matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+") && adminEmail.length() <= 254, "Set the dedicated administrator email");
+            require(secret(adminPassword, 20) && adminPassword.getBytes(StandardCharsets.UTF_8).length <= 72, "Set a unique administrator password (20+ characters, <=72 UTF-8 bytes)");
+            require(!password.equals(adminPassword), "Database and administrator passwords must differ");
+            require("SUPER_ADMIN".equals(env.getProperty("app.admin-role", "")), "Initial isolated provisioning requires SUPER_ADMIN");
+        } else {
+            require(adminEmail.isBlank() && adminPassword.isBlank(), "Remove bootstrap credentials from the serving production process");
+        }
+    }
+    private static boolean secret(String value, int minimum) {
+        String lower = value.toLowerCase(Locale.ROOT);
+        return value.length() >= minimum && !value.isBlank() && !lower.contains("replace")
+            && !lower.contains("example") && !lower.contains("ci-only") && !lower.contains("changeme");
+    }
+    static boolean validOrigin(String value) {
+        try {
+            URI uri = URI.create(value);
+            String host = uri.getHost();
+            return "https".equals(uri.getScheme()) && host != null && host.contains(".")
+                && host.matches("[A-Za-z0-9.-]+") && TrustedClientAddress.literal(host) == null
+                && !host.toLowerCase(Locale.ROOT).endsWith(".localhost")
+                && !host.toLowerCase(Locale.ROOT).endsWith(".invalid")
+                && uri.getUserInfo() == null && uri.getRawQuery() == null && uri.getRawFragment() == null
+                && (uri.getRawPath() == null || uri.getRawPath().isEmpty())
+                && (uri.getPort() == -1 || uri.getPort() == 443);
+        } catch (IllegalArgumentException e) { return false; }
+    }
+    private static void require(boolean condition, String message) {
+        if (!condition) throw new IllegalStateException("Production configuration rejected: " + message);
+    }
+}

@@ -175,3 +175,23 @@ Original 20 requirement documents and V1–V7 migrations are unchanged. V8 adds 
 | Other mobile workflows | Implemented against existing APIs but not comprehensively validated on real devices or with full live end-to-end tests; service, courier, job, UPI and support flows require additional E2E coverage. |
 
 All live data was synthetic and isolated. No actual payment was taken, no store package released, and no production credentials used. The backend/web remain v0.8.0-compatible. No original requirement or migration file changed. Session state is in memory, app identifiers and icons are provisional, localization is partial, and advanced administration/employer features remain web-based. Native security, accessibility, performance, distribution and privacy requirements remain release gates.
+
+## Version 1.0.0 release candidate 1 — 25 December 2026
+
+Candidate qualification performed using disposable synthetic data and local endpoints, not a public production server.
+
+| Check | Result |
+|---|---|
+| Java 21 compilation / JUnit | PASS — all main/test sources compiled with Java 21 compiler module and existing runtime library versions; 22/22 tests passed (6 added production configuration and proxy tests). Maven verify not separately run here; normal Maven build remains in CI. |
+| Fresh PostgreSQL 16.16 role initialization | PASS — actual 01-app-role.sh with PostgreSQL client; restricted application role, privileges checked before Flyway, V1–V8 applied; privileged role refused before schema changes. |
+| Production startup gates | PASS — sandbox startup rejected; no initial admin rejected before readiness; isolated loopback-only admin provisioning and serving process without bootstrap credentials succeeded. |
+| Production API full regression | PASS — first production-profile run 709 PASS HTTP/assertion lines; final RC run on fresh restricted-role database 711 PASS lines. Race-dependent branch counts may vary. Payment simulation disabled. |
+| Read-only production probe | PASS — readiness UP, public notice, anonymous user/admin denial, correlated error trace ID, no-store and disabled sandbox webhook. |
+| Verified Caddy 2.10.2 configuration and local TLS | PASS — configuration validation; locally adapted binding/path and internal test CA; HTTPS SPA, healthz, blocked actuator, security headers, body limit, spoofed client-address headers overwritten and 2-attempt login throttling. Public DNS/ACME and container networking not tested. |
+| Backup and isolated recovery | PASS — initial PostgreSQL 17 client restore to 16 failed on unsupported session setting; added same-major client/server/archive guard; matching v16.16 tools created checksum-verified dump and restored to fresh recovery_rc1_v16. All 8 Flyway history entries retained and source/recovery counts matched across users, businesses, products, orders, payments, reviews and audit logs. Nonempty recovery target refused; mismatched client now refuses before archive creation. |
+| Web React production bundle | PASS — Node unit test and Vite build. npm audit --omit=dev reported 0 vulnerabilities at execution; this is not a comprehensive dependency or image security scan. |
+| Flutter | PASS — lockfile package verification, Dart analyze zero issues; 11/11 unit/widget tests with opt-in live test skipped in default run. Explicit live Flutter-client test against final production-profile API passed registration, verification, discovery, checkout, fulfillment, review and notifications. |
+| Deployment/configuration tooling | PASS — 4/4 preflight Python unit tests, YAML parsed, Bash syntax, production Caddyfile validated. Docker/Compose binaries unavailable locally: full container image build/compose network run pending; added disposable production CI job. |
+| Hosted CI, native packaging, production deployment | Previous v0.9.0 hosted run reported startup_failure with no jobs; RC workflow updated, hosted execution must be verified independently. Android SDK/Xcode/device tests and signed AAB/IPA remain pending. Real host/domain/certificate, provider credentials, security/load/privacy reviews and UAT/sign-off are not supplied or verified. |
+
+Versions: backend/web 1.0.0-rc.1, mobile 1.0.0+10, original 20 documents and Flyway V1–V8 unchanged. The tested executable JAR was assembled from freshly compiled RC classes/resources and unchanged prior Boot loader/library bytes; it is not a Maven-generated release artifact. No real personal data, payment, store package or production host was used. Public launch remains **NO-GO pending release gates** in RELEASE_READINESS.md.

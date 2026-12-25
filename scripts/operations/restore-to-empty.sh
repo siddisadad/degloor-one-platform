@@ -14,7 +14,18 @@ command -v psql >/dev/null; command -v pg_restore >/dev/null; command -v sha256s
 expected=$(cut -d ' ' -f1 -- "$archive.sha256")
 actual=$(sha256sum -- "$archive" | cut -d ' ' -f1)
 [[ "$expected" == "$actual" ]] || { echo "Checksum mismatch; restore stopped." >&2; exit 2; }
-pg_restore --list "$archive" >/dev/null
+# Match the server/client/archive major version before any restore action.
+version_num=$(psql --no-psqlrc --tuples-only --no-align --set=ON_ERROR_STOP=1 -c 'SHOW server_version_num')
+[[ "$version_num" =~ ^[0-9]+$ ]] || { echo "Unable to determine server version." >&2; exit 2; }
+server_major=$((version_num / 10000))
+for tool in pg_restore psql; do
+  client_major=$("$tool" --version | sed -nE 's/^.*\(PostgreSQL\) ([0-9]+)\..*/\1/p')
+  [[ "$client_major" == "$server_major" ]] || { echo "Client/server major version mismatch ($tool); restore stopped." >&2; exit 2; }
+done
+catalogue=$(pg_restore --list "$archive")
+source_major=$(printf '%s\n' "$catalogue" | awk -F ': ' '/Dumped from database version:/ {split($2,v,"."); print v[1]}')
+dump_major=$(printf '%s\n' "$catalogue" | awk -F ': ' '/Dumped by pg_dump version:/ {split($2,v,"."); print v[1]}')
+[[ "$source_major" == "$server_major" && "$dump_major" == "$server_major" ]] || { echo "Archive/server major version mismatch; restore stopped." >&2; exit 2; }
 # No destructive SQL and no --clean. Refuse a database containing any user relations or schemas.
 actual_db=$(psql --no-psqlrc --tuples-only --no-align --set=ON_ERROR_STOP=1 -c 'SELECT current_database()')
 [[ "$actual_db" == "$PGDATABASE" ]] || { echo "Unexpected target database." >&2; exit 2; }

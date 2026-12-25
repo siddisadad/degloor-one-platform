@@ -24,7 +24,14 @@ management:
   endpoint:
     health:
       show-details: never
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
 app:
+  provisioning-only: ${APP_PROVISIONING_ONLY:false}
+  trusted-proxy-ip: ${APP_TRUSTED_PROXY_IP:}
   cors-origin: ${APP_CORS_ORIGIN:http://localhost:5173}
   admin-email: ${APP_ADMIN_EMAIL:}
   admin-password: ${APP_ADMIN_PASSWORD:}

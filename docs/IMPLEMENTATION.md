@@ -138,3 +138,9 @@ The Flutter client replaces the public discovery starter. Android and iOS use on
 | Operations | Public notice, in-app inbox/preferences, support; admin/verification on web | Push, native observability and production operational controls |
 
 Server remains the authority for role, ownership, state transition, inventory, payment, pricing and address visibility rules. The mobile UI limits inappropriate actions for convenience; it does not grant permissions. No production release keys or API credentials are included. Native bundle IDs are provisional. See mobile/README.md for integration and release gates and docs/VALIDATION.md for measured checks.
+
+## Development increment 1.0.0 RC1 — Production readiness and launch foundation
+
+Production and development deployment paths are distinct. The production stack uses a built React SPA with a TLS edge, private API and DB networks and separate app/database administration credentials. Startup rejects insecure origins, arbitrary proxy forwarding, sandbox payments, serving bootstrap credentials and unsafe migration configuration. A restricted database role is checked before Flyway; an initial loopback-only provisioning process is transactional and refuses additional super administrators. Readiness includes database connectivity and startup checks. The API generates request IDs and privacy-minimized status/duration logs. The release process requires approval rather than automatically deploying.
+
+No original specification documents or schema migrations were revised. Existing APIs are compatible apart from new health/readiness and response correlation behavior. The visible version is a release candidate; production payment, signed native builds, actual hosting, security and privacy qualification and pilot sign-off remain outstanding. See PRODUCTION_DEPLOYMENT.md and RELEASE_READINESS.md.

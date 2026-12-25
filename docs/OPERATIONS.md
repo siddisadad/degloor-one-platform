@@ -18,7 +18,7 @@ Development foundation for authorized local operators. Do not use real customer 
 
 ## Database backup foundation (manual, offline operator)
 
-Prerequisites: PostgreSQL 16 compatible client tools (pg_dump, pg_restore, psql), Bash, sha256sum, secure backup directory, database credentials via protected .pgpass/PGPASSFILE or secret management. No passwords in shell arguments, source code or archive names. Run against an explicitly selected permitted DB. Archives contain sensitive database rows, including credential hashes and personal data: restrict access, encrypt at rest and in transit, and use an approved retention and offsite policy. Never commit archives or upload them into chat. Archive checksums detect accidental changes, not authenticity.
+Prerequisites: PostgreSQL 16 same-major client tools (pg_dump, pg_restore, psql), Bash, sha256sum, secure backup directory, database credentials via protected .pgpass/PGPASSFILE or secret management. No passwords in shell arguments, source code or archive names. Run against an explicitly selected permitted DB. Archives contain sensitive database rows, including credential hashes and personal data: restrict access, encrypt at rest and in transit, and use an approved retention and offsite policy. Never commit archives or upload them into chat. Archive checksums detect accidental changes, not authenticity.
 
 Example for the local disposable stack; use your authorized target and protected credentials:
 
@@ -29,7 +29,7 @@ mkdir -m 700 -p "$HOME/degloorone-backups"
 scripts/operations/backup.sh "$HOME/degloorone-backups/degloorone-$(date +%Y%m%d-%H%M%S).dump"
 ```
 
-The script creates a custom-format dump under a restricted umask, checks the archive catalogue and publishes an archive plus SHA-256 checksum without overwriting. Do not assume the catalogue check proves recoverability. This backs up a database's schema and data, not global PostgreSQL roles, grants, secret manager, deployment configuration or future object-storage contents.
+The script requires psql/pg_dump/pg_restore to match the server major version: newer clients may generate archive settings an older server cannot restore. It creates a custom-format dump under a restricted umask, checks the archive catalogue and publishes an archive plus SHA-256 checksum without overwriting. Do not assume the catalogue check proves recoverability. This backs up a database's schema and data, not global PostgreSQL roles, grants, secret manager, deployment configuration or future object-storage contents.
 
 ## Recovery drill (not a production overwrite)
 
@@ -41,8 +41,11 @@ export PGDATABASE=recovery_drill_01
 scripts/operations/restore-to-empty.sh "$HOME/degloorone-backups/degloorone-<actualTimestamp>.dump" recovery_drill_01
 ```
 
-The script checks explicit target name, actual connected database, emptiness, archive checksum and catalogue; executes pg_restore in a single transaction without --clean, --create, or dropping the live database. It cannot guarantee isolation from concurrent external writes: isolate access beforehand. If the restore fails, inspect errors; provision a fresh target rather than overriding protections.
+The script checks explicit target name, actual connected database, emptiness, archive checksum and catalogue, and matching server/client/archive major versions; executes pg_restore in a single transaction without --clean, --create, or dropping the live database. It cannot guarantee isolation from concurrent external writes: isolate access beforehand. If the restore fails, inspect errors; provision a fresh target rather than overriding protections.
 
 After restoring, verify expected Flyway versions/checksums, row counts, foreign keys, admin & ownership checks, historical order/payment snapshots, private case access and public discovery with a separate test application. Do not run synthetic smoke tests on actual restored production records. Depending on the incident, revoke restored sessions and rotate secrets through an approved recovery procedure. Record backup time, recovery time, objective validation and authorization before any controlled traffic switch.
 
 A recurring encrypted backup policy, tested recovery objectives (RPO/RTO), PITR/WAL, replication, automated scheduled jobs, actual restore drill and external monitoring are still required before production. No backup/restore web endpoint exists.
+
+## v1.0.0 RC1
+For a controlled production-profile deployment, use [PRODUCTION_DEPLOYMENT.md](PRODUCTION_DEPLOYMENT.md). The development stack and original backup/recovery scripts remain compatible. The production gateway accepts only a direct configured peer for its overwritten client-address header and uses a separate readiness endpoint with the database included. Production request telemetry does not log raw request paths, bodies, credentials or IP addresses. The production CI job adds a disposable backup/restore drill; actual RPO/RTO and offsite backup evidence remain acceptance gates.

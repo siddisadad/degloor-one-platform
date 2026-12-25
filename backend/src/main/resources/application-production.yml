@@ -1,0 +1,20 @@
+# Production-only defaults; ProductionGuard validates secrets and edge configuration.
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 12
+      connection-timeout: 5000
+  flyway:
+    clean-disabled: true
+  lifecycle:
+    timeout-per-shutdown-phase: 25s
+server:
+  shutdown: graceful
+  forward-headers-strategy: none
+  tomcat:
+    connection-timeout: 10s
+    max-http-form-post-size: 3MB
+management:
+  endpoint:
+    health:
+      show-details: never
