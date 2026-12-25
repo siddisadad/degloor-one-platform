@@ -387,3 +387,12 @@ All administration endpoints are under `/api/v1/admin` and require active ADMIN 
 **Audit/health:** audit entries expose id, actorId, action, entityId, details, createdAt; no update/delete access. Results ordered newest first. New actions ACCOUNT_ACCESS, ADMIN_ROLE, SESSION_REVOKE, BUSINESS_ACCESS, COMPLAINT_TRIAGE, PLATFORM_SETTINGS, SESSION_CLEANUP; REVIEW_MODERATION records visibility outcome. Existing audit actions remain. Summary exposes total accounts, suspended, sessions valid/expired, business states, open orders/cases, overdue/unassigned cases, reported reviews, databaseStatus (successful query), uptimeSeconds and process-local rateLimitedRequests. Not a full observability stack. Expired-session cleanup uses refresh expiry only.
 
 **Request limiting:** actual peer-IP + endpoint group; default 1,200 API/min and 60/min each login/register/refresh, configurable via deployment env. Rejected response HTTP 429 with JSON code RATE_LIMITED, Retry-After seconds, Cache-Control no-store; forwarded headers not trusted. Single process only; public health endpoint outside API bucket.
+
+
+## v0.9.0 mobile integration
+
+This increment adds a client, not new server endpoints. Mobile uses the API base configured through the `API_BASE` Dart define. Debug emulators may reach a loopback development API; release requires HTTPS. Public requests omit bearer credentials; protected requests use the in-memory access token, coalesce a refresh after 401, and retry once with the rotated token. A rejected refresh clears the session. The server validates authorization regardless of mobile navigation.
+
+Checkout submits the current server quote and a stable idempotency key. The checkout request payment enum is `CASH` or `UPI_SANDBOX`; persisted order/delivery response methods are `CASH_ON_PICKUP`, `CASH_ON_DELIVERY` or `UPI_SANDBOX`. Cash completion requires explicit acknowledgement; platform delivery progression belongs to the assigned courier, not the seller. UPI simulation is test-only and server-configured. Service requests and complaints retain a stable request key for uncertain retries within the session.
+
+Existing endpoint tables above remain authoritative. Advanced administration and employer operations continue through the web UI; private addresses and other protected details are rendered only if included by authorized server responses.

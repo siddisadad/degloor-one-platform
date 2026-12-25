@@ -1,0 +1,11 @@
+# Generated machine-specific files and local release signing material
+*.iml
+.dart_tool/
+.flutter-plugins*
+build/
+android/local.properties
+android/key.properties
+*.jks
+*.keystore
+ios/Flutter/Generated.xcconfig
+ios/Flutter/flutter_export_environment.sh

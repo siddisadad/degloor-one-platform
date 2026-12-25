@@ -1,7 +1,7 @@
 # DEGLOOR ONE
 **Everything Local. One App.** — Deshmukh Technologies LLP
 
-Single product monorepo, based on the twenty DEGLOOR ONE v1.0 specification documents. This is development increment 0.8.0, not a production release.
+Single product monorepo, based on the twenty DEGLOOR ONE v1.0 specification documents. This is development increment 0.9.0 (mobile integration preview), not a production release. The backend and web retain the compatible v0.8.0 implementation.
 
 ## Start developing
 
@@ -19,7 +19,7 @@ On Windows PowerShell use `Copy-Item .env.example .env` in place of `cp`. To sto
 
 ### Native development alternative
 
-Run `docker compose up -d db`. From `backend`, set `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, and optionally `SPRING_DATASOURCE_URL` and the bootstrap admin variables in your shell, then run `mvn spring-boot:run`. From `web`, run `npm install` and `npm run dev`. Follow [mobile/README.md](mobile/README.md) for the Flutter starter.
+Run `docker compose up -d db`. From `backend`, set `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, and optionally `SPRING_DATASOURCE_URL` and the bootstrap admin variables in your shell, then run `mvn spring-boot:run`. From `web`, run `npm install` and `npm run dev`. Follow [mobile/README.md](mobile/README.md) for the Flutter Android/iOS development preview.
 
 ### First end-to-end workflow
 
@@ -102,12 +102,24 @@ Test with synthetic accounts only: candidate saves a profile and enables alerts,
 - API per-address fixed-window throttling uses bounded local memory and separate authentication endpoint buckets. Defaults: 1,200 general API requests/minute and 60 requests/minute for each authentication endpoint per peer IP, configurable by environment. These are local development defaults, not production-scale policy. See [operations runbook](docs/OPERATIONS.md) for gateway/shared rate limits, provisioning and backup/restore foundations.
 - V8 preserves V1–V7 migration files and previous rows; extends permitted business/review states, adds complaint triage metadata, platform settings and indexes. Original twenty requirements remain unchanged.
 
+## New in v0.9.0 — Mobile applications and end-to-end integration
+
+- Single Flutter client with committed Android/iOS project structure, native launcher assets and role-aware navigation.
+- Public discovery: city, searches, verified businesses, products, local services, jobs, offers and featured placements; partial English/Hindi/Marathi interface localization.
+- Customer account, address book, cart, quote-based checkout, cash on pickup/delivery, optional UPI simulation, order tracking, reviews, support tickets, notifications and preferences.
+- Business onboarding and catalogue/order management, service-provider application/availability/booking workflow, courier application/availability/assigned deliveries and job seeker profile/applications.
+- Real v0.8 API integration; session rotation, in-memory token handling, authenticated routes, request timeouts, retry-safe checkout/service requests and server-authoritative access checks. Release client requires HTTPS.
+- Flutter analyzer, automated widget/client tests, and an opt-in integration test against a disposable real API and PostgreSQL. CI definition includes the mobile tests and live API test.
+- Native-device builds, release signing, existing store app identifiers, complete localization, GPS/OTP, push notifications, real payment integration and production security testing remain release gates. Advanced administrative and employer operations stay on the web client. No schema or backend contract change.
+
+See [mobile setup](mobile/README.md) and [validation](docs/VALIDATION.md) for the verified scope.
+
 ## Repository structure
 
 ```
 backend/                Java 21, Spring Boot modular monolith, Flyway
 web/                    React + Vite, customer / business / admin experiences
-mobile/                 Flutter customer discovery starter
+mobile/                 Flutter mobile client and Android/iOS projects
 backend/src/main/resources/db/migration/  PostgreSQL versioned schema
 docs/specifications/     20 original v1.0 source documents
 docs/                   implementation scope, API contracts and roadmap

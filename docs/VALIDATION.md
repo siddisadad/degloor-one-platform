@@ -157,3 +157,21 @@ The original twenty specifications and V1–V6 migrations remain unchanged. V7 c
 All API and browser fixtures were synthetic and local. Run `python3 scripts/smoke.py` against a disposable API, bootstrap ADMIN or explicitly new SUPER_ADMIN for delegation checks; the number of checks varies slightly according to race outcomes and role/payment mode. `scripts/rate_limit_smoke.py` is a separate fresh process configured APP_RATE_LIMIT_AUTH_PER_MINUTE=2, not the normal regression quota. `scripts/browser_admin_smoke.cjs` uses Playwright, WEB_BASE, APP_ADMIN_EMAIL, APP_ADMIN_PASSWORD, optional PLAYWRIGHT_MODULE, CHROME_EXECUTABLE and CHROME_ARGS_JSON; browser test ran through compiled React with a same-origin local API proxy.
 
 Original 20 requirement documents and V1–V7 migrations are unchanged. V8 adds complaint triage and settings, audit indexes and supported business/review states. Conservative account suspension, no online SUPER_ADMIN grant, current-time SLA, process-local throttles, admin-only read-only log access, and manual isolated recovery scripts are deliberate development decisions; no production security certification, comprehensive forensic logs, automatic backup or actual disaster recovery validation.
+
+## Development increment 0.9.0 — Mobile applications and end-to-end integration
+
+| Check | Result |
+|---|---|
+| Flutter/Dart dependencies | PASS — resolved pinned lockfile using verified package hashes (Flutter 3.50.4 / Dart 3.14.4) |
+| Dart analyzer | PASS — zero issues |
+| Automated Flutter tests | PASS — 11 mock HTTP/widget tests; 1 opt-in live test skipped in default run |
+| Real API integration | PASS — Flutter client against the v0.8 executable API and fresh PostgreSQL 16.16, then repeated after fixing cash DTO handling against the populated disposable database |
+| Live workflow | PASS — customer/owner registration, admin verification, product creation/search, private default address, quote-based cash pickup, outsider denial, owner acceptance/preparation/ready/completed with explicit cash acknowledgement, review, notification read-all |
+| Mobile auth/retries | PASS (mock client) — public bearer exclusion, request path validation, coalesced token refresh, rejected refresh, late signed-out response, checkout and service retry stability, stale quote handling |
+| Order status policy | PASS (unit) — persisted cash method variants, UPI success requirement, seller/courier dispatch boundary |
+| Public widget UI | PASS — public discovery, private cart login requirement and Marathi locale selection |
+| Native builds and device tests | NOT RUN — Android SDK and Xcode not available locally. Android debug build added to hosted CI. iOS build, signing, device tests and storefront acceptance pending. |
+| Hosted GitHub Actions | Workflow definition updated; hosted execution must be checked separately. |
+| Other mobile workflows | Implemented against existing APIs but not comprehensively validated on real devices or with full live end-to-end tests; service, courier, job, UPI and support flows require additional E2E coverage. |
+
+All live data was synthetic and isolated. No actual payment was taken, no store package released, and no production credentials used. The backend/web remain v0.8.0-compatible. No original requirement or migration file changed. Session state is in memory, app identifiers and icons are provisional, localization is partial, and advanced administration/employer features remain web-based. Native security, accessibility, performance, distribution and privacy requirements remain release gates.

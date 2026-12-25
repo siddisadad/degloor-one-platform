@@ -36,6 +36,13 @@ jobs:
           java-version: '21'
           cache: maven
       - run: mvn -B -f backend/pom.xml verify
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.4'
+          channel: stable
+      - name: Resolve Flutter dependencies for live integration
+        working-directory: mobile
+        run: flutter pub get
       - name: API smoke test
         run: |
           java -jar backend/target/platform-api-*.jar > /tmp/degloor-api.log 2>&1 &
@@ -47,6 +54,12 @@ jobs:
           done
           curl -fsS http://localhost:8080/actuator/health
           python3 scripts/smoke.py
+          cd mobile
+          flutter test --no-pub test/live_api_test.dart \
+            --dart-define=LIVE_API=true \
+            --dart-define=LIVE_API_BASE=http://localhost:8080/api/v1 \
+            --dart-define=LIVE_ADMIN_EMAIL="$APP_ADMIN_EMAIL" \
+            --dart-define=LIVE_ADMIN_PASSWORD="$APP_ADMIN_PASSWORD"
       - name: Live authentication rate-limit test
         env:
           APP_RATE_LIMIT_AUTH_PER_MINUTE: '2'
@@ -83,6 +96,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.50.4'
           channel: stable
       - run: flutter pub get
       - run: flutter analyze
+      - run: flutter test --no-pub
+      - name: Android debug build
+        run: flutter build apk --debug --dart-define=API_BASE=http://10.0.2.2:8080/api/v1

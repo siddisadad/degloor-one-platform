@@ -120,3 +120,21 @@ Full delivery partner app, business SaaS, AI-assisted search and multi-city roll
 - **Rate limiting:** process-local fixed one-minute windows by actual servlet peer address; separate bucket for login/register/refresh and one general API bucket, OPTIONS exempt. Bounded map (20,000 by default), new keys fail closed on capacity; expired windows discarded. HTTP 429 with Retry-After, no-store and JSON error. No trust of request forwarding headers. Defaults suit a disposable smoke suite, not public launch; NAT/proxy users share buckets, restarts reset state, multiple instances are independent. Production requires trusted edge identity, distributed/account-level throttling, adaptive abuse controls, request sizing/timeouts, WAF and load testing.
 - **Recovery:** operator-only scripts use PostgreSQL native tools, custom-format archive and checksum, local restricted permissions and no overwrite; restore only to pre-created empty recovery_ database with explicit target name, transaction and no destructive --clean. Trusted archives only. No HTTP backup endpoint or automatic schedule/cloud storage. Actual encrypted offsite backups, role/grant restoration, RPO/RTO, point-in-time recovery and recovery drill are pending.
 - **UI scope:** React-only operations dashboard. Flutter remains discovery starter. Real payments, SaaS billing, full Docker/Maven/hosted CI validation, localization, accessibility, privacy/legal review, vulnerability scans, comprehensive abuse prevention and production deployment remain separate work.
+
+
+## Development increment 0.9.0 — Mobile applications and end-to-end integration
+
+The Flutter client replaces the public discovery starter. Android and iOS use one shared Dart codebase and connect to the existing v0.8.0 API. Backend, web, Flyway V1–V8 and original twenty specifications are unchanged. The mobile package is 0.9.0+9; this milestone is a development preview, not a store release.
+
+| Capability | Implementation | Remaining |
+|---|---|---|
+| Discovery | Approved public business/product/services/jobs, city selection, offers and featured labels | Native UX/device testing, complete localization |
+| Authentication/account | Register, login, rotating session, profile, address management | Secure persistence if required, OTP and production review |
+| Marketplace | Cart, quote, stable checkout key, cash and sandbox UPI, status, review | Real payments, refund and native UI/device tests |
+| Local services | Provider application, availability, booking transitions, customer review | Full advanced profile editing and operational testing |
+| Delivery | Courier application/availability, assigned jobs, accept/decline, status and cash confirmation | GPS, proof/OTP, device testing |
+| Recruitment | Job search, private profile, alerts, consent, application tracking/withdrawal | Full employer workspace remains web |
+| Business | Onboarding, profile, products, orders | Advanced catalogue images, subscriptions, exports and employer tools remain web |
+| Operations | Public notice, in-app inbox/preferences, support; admin/verification on web | Push, native observability and production operational controls |
+
+Server remains the authority for role, ownership, state transition, inventory, payment, pricing and address visibility rules. The mobile UI limits inappropriate actions for convenience; it does not grant permissions. No production release keys or API credentials are included. Native bundle IDs are provisional. See mobile/README.md for integration and release gates and docs/VALIDATION.md for measured checks.
