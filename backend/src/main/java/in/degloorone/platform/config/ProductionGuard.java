@@ -1,6 +1,8 @@
 package in.degloorone.platform.config;
 
 import java.net.URI;
+import java.net.URLDecoder;
+import java.util.HashMap;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Set;
@@ -20,7 +22,15 @@ public final class ProductionGuard implements ApplicationContextInitializer<Conf
                 && env.getProperty("spring.flyway.clean-disabled", Boolean.class, true)
                 && env.getProperty("spring.flyway.user", "").isBlank()
                 && env.getProperty("spring.flyway.password", "").isBlank()
-                && env.getProperty("spring.flyway.url", "").isBlank(), "Flyway must use the restricted datasource with clean disabled");
+                && env.getProperty("spring.flyway.url", "").isBlank()
+                && "latest".equalsIgnoreCase(env.getProperty("spring.flyway.target", "latest"))
+                && env.getProperty("spring.flyway.validate-on-migrate", Boolean.class, true)
+                && !env.getProperty("spring.flyway.baseline-on-migrate", Boolean.class, false)
+                && !env.getProperty("spring.flyway.out-of-order", Boolean.class, false)
+                && !env.getProperty("spring.flyway.clean-on-validation-error", Boolean.class, false),
+                "Flyway must validate all migrations against the restricted datasource, without baseline, out-of-order or clean");
+        require(validMysqlTlsUrl(env.getProperty("spring.datasource.url", "")),
+                "Set a MySQL JDBC URL with sslMode=REQUIRED, VERIFY_CA or VERIFY_IDENTITY");
         require(!env.getProperty("spring.flyway.placeholders.demo-data-enabled", Boolean.class, false)
             && !env.getProperty("APP_DEMO_DATA_ENABLED", Boolean.class, false), "Demo listings must be disabled");
         require(!env.getProperty("app.payment-sandbox-enabled", Boolean.class, false)
@@ -49,6 +59,30 @@ public final class ProductionGuard implements ApplicationContextInitializer<Conf
         String lower = value.toLowerCase(Locale.ROOT);
         return value.length() >= minimum && !value.isBlank() && !lower.contains("replace")
             && !lower.contains("example") && !lower.contains("ci-only") && !lower.contains("changeme");
+    }
+    static boolean validMysqlTlsUrl(String value) {
+        // Require an explicit non-fallback SSL mode. The migration gate also verifies the
+        // negotiated cipher on the actual JDBC connection before touching the schema.
+        try {
+            if (!value.startsWith("jdbc:mysql://")) return false;
+            URI uri = URI.create(value.substring(5));
+            if (uri.getHost() == null || uri.getUserInfo() != null || uri.getRawFragment() != null
+                || uri.getRawPath() == null || !uri.getRawPath().matches("/[A-Za-z0-9]+")
+                || uri.getRawQuery() == null) return false;
+            var parameters = new HashMap<String,String>();
+            for (String pair : uri.getRawQuery().split("&", -1)) {
+                int equal = pair.indexOf('=');
+                if (equal < 1) return false;
+                String key = URLDecoder.decode(pair.substring(0, equal), StandardCharsets.UTF_8).toLowerCase(Locale.ROOT);
+                String val = URLDecoder.decode(pair.substring(equal + 1), StandardCharsets.UTF_8);
+                if (parameters.putIfAbsent(key, val) != null) return false;
+            }
+            if (parameters.keySet().stream().anyMatch(Set.of("usessl", "requiressl", "verifyservercertificate", "user", "password")::contains))
+                return false;
+            return Set.of("REQUIRED", "VERIFY_CA", "VERIFY_IDENTITY").contains(parameters.getOrDefault("sslmode", ""));
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
     static boolean validOrigin(String value) {
         try {

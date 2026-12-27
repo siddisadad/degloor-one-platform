@@ -4,6 +4,14 @@ updates:
     directory: /backend
     schedule:
       interval: weekly
+    # Major framework transitions need a coordinated migration and real integration tests.
+    ignore:
+      - dependency-name: "org.springframework.boot:spring-boot-starter-parent"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "org.springdoc:springdoc-openapi-starter-webmvc-ui"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "org.flywaydb:*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: npm
     directory: /web
     schedule:

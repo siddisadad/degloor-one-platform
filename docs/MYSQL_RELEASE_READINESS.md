@@ -78,3 +78,33 @@ Restore only a trusted operator-created dump; checksum verifies integrity, not a
 | Docker / hosted CI / real payments | Not locally verified; deployment candidate only |
 
 The backend tests used Java's compiler and the resolved Spring Boot/JDBC/Flyway libraries rather than a full Maven build. Flyway 11.7.2 emitted a compatibility advisory for MySQL 8.4; although the real migrations and smoke checks passed, evaluate upgrading Flyway in a separate verified dependency update. Historical PostgreSQL tests do not demonstrate current MySQL production readiness.
+
+
+## Next stabilization increment — populated upgrade and production gate
+
+Production now requires an explicit non-fallback MySQL TLS mode (`REQUIRED`, `VERIFY_CA` or `VERIFY_IDENTITY`) and verifies the negotiated session cipher. Use `VERIFY_IDENTITY` and a trusted CA for a remote managed database. The private Compose DB network currently uses `REQUIRED`. The guard rejects a partial Flyway target, disabled migration validation, baseline-on-migrate and out-of-order migration in production.
+
+On an existing V10+ schema, the production migration strategy checks cash payment amounts against the immutable checkout snapshot, detects missing payment rows, and refuses inconsistent persisted totals before migration. It also rejects demo listings and sandbox payment records. For V10/V11, duplicate defaults, featured placements, SKU/variant keys, active delivery assignments and duplicate payment attempt states are checked before nontransactional DDL. It rechecks production data after migration. These checks report a stop condition; they do not repair or delete legacy financial records. Back up and test on an isolated restored database first; other malformed legacy data may still cause MySQL DDL to fail.
+
+The opt-in `MysqlUpgradeTest` requires an **empty, disposable, schema-scoped MySQL 8.4 database** named `deglooroneupgrade` (or the same prefix followed by digits) on loopback, with TLS enabled. It refuses nonempty schemas and creates synthetic data only. Example after provisioning that disposable database and user:
+
+```bash
+export DEGLOOR_UPGRADE_JDBC_URL='jdbc:mysql://127.0.0.1:3306/deglooroneupgrade?sslMode=REQUIRED'
+export DEGLOOR_UPGRADE_DB_USER='<disposable-schema-user>'
+read -rs DEGLOOR_UPGRADE_DB_PASSWORD; export DEGLOOR_UPGRADE_DB_PASSWORD
+mvn -B -f backend/pom.xml -Dtest=MysqlUpgradeTest test
+unset DEGLOOR_UPGRADE_DB_PASSWORD
+```
+
+The CI workflow now runs a separate populated upgrade/production gate job, independent backend and web tests, Flutter analysis/debug build, and a live mobile integration job consuming the tested backend JAR. Each integration service has its own disposable schema, dynamic runner port, readiness-based startup and bounded execution. The CI-only API helper rejects unapproved or non-loopback targets. Do not use these test commands against a live database. Hosted jobs remain unverified until GitHub runners can actually start.
+
+### Local validation — 27 December 2026
+
+- Java 21 / JUnit: **26 tests passed**, including an actual populated version-10 to version-12 upgrade using MySQL 8.4.13.1.
+- Verified old nullable and populated totals, retained orders, payments, items and history, created omitted history tables, and enforced uniqueness/check constraints. A mismatched payment and duplicate default address each blocked migration at V10 before DDL; TLS-disabled, demo and sandbox cases were rejected.
+- Production profile on the populated upgraded fixture: isolated initial administrator provisioning and all five HTTP release probes passed, with the sandbox disabled.
+- GitHub Actions run [#21](https://github.com/siddisadad/degloor-one-platform/actions/runs/52106094694) failed both attempts at job startup. GitHub's annotations identified an account-level billing lock. Repository code changes cannot remove this restriction. Resolve account billing and rerun the new workflow.
+- Local validation used the resolved dependencies and Java 21 compiler, not a full hosted Maven/Flutter/Docker build; no live deployment or real payment transaction was performed.
+- The fresh-schema CI helper completed all 749 API smoke assertions and the five rate-limit checks using a locally assembled Spring Boot validation JAR. The separate validation package is not a substitute for the Maven build.
+- Concurrent Dependabot merges introduced Springdoc 3.x (requires Spring Boot 4) and Flyway MySQL 13.x while the application is still on Spring Boot 3.5.7 and Flyway core 11.7.2. This patch restores the locally tested Springdoc 2.8.13 and Spring Boot-managed Flyway modules (both 11.7.2). Major framework upgrades require coordinated review and regression testing; Dependabot continues other updates. The merged GitHub Actions upgrades are retained.
+- Flyway 11.7.2 warns that MySQL 8.4 exceeds its tested support range; the populated migration and fresh-schema checks actually ran on 8.4.13.1. Evaluate a compatible matched Flyway upgrade in a separate tested change before production approval.

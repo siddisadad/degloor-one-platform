@@ -9,32 +9,36 @@ permissions:
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
 jobs:
   backend:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     services:
       mysql:
         image: mysql:8.4
         env:
           MYSQL_ROOT_PASSWORD: ci-root-password
-          MYSQL_DATABASE: degloorone
+          MYSQL_DATABASE: deglooroneci
           MYSQL_USER: degloorone
           MYSQL_PASSWORD: ci-only-password
         ports:
-          - 3306:3306
+          - 3306/tcp
         options: >-
           --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
           --health-interval=10s
           --health-timeout=5s
           --health-retries=12
     env:
+      DEGLOOR_CI_DISPOSABLE: 'true'
       APP_DEMO_DATA_ENABLED: 'false'
-      SPRING_DATASOURCE_URL: jdbc:mysql://127.0.0.1:3306/degloorone?useSSL=false&allowPublicKeyRetrieval=true&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true
       SPRING_DATASOURCE_USERNAME: degloorone
       SPRING_DATASOURCE_PASSWORD: ci-only-password
       APP_ADMIN_EMAIL: admin@example.invalid
       APP_ADMIN_PASSWORD: ci-admin-only-password
       APP_ADMIN_ROLE: SUPER_ADMIN
+      APP_RATE_LIMIT_API_PER_MINUTE: '5000'
+      APP_RATE_LIMIT_AUTH_PER_MINUTE: '100'
       APP_PAYMENT_SANDBOX_ENABLED: 'true'
       APP_PAYMENT_SANDBOX_SECRET: ci-only-sandbox-secret-not-for-production
     steps:
@@ -44,47 +48,77 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+          cache-dependency-path: backend/pom.xml
+      - name: Configure disposable database connection
+        run: echo 'SPRING_DATASOURCE_URL=jdbc:mysql://127.0.0.1:${{ job.services.mysql.ports[3306] }}/deglooroneci?sslMode=REQUIRED&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true' >> "$GITHUB_ENV"
       - run: mvn -B -f backend/pom.xml verify
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.50.4'
-          channel: stable
-      - name: Resolve Flutter dependencies for live integration
-        working-directory: mobile
-        run: flutter pub get
       - name: API smoke test
-        run: |
-          java -jar backend/target/platform-api-*.jar > /tmp/degloor-api.log 2>&1 &
-          PID=$!
-          trap 'kill "$PID" || true; cat /tmp/degloor-api.log' EXIT
-          for attempt in $(seq 1 60); do
-            if curl -fsS http://localhost:8080/actuator/health; then break; fi
-            sleep 2
-          done
-          curl -fsS http://localhost:8080/actuator/health
-          python3 scripts/smoke.py
-          cd mobile
-          flutter test --no-pub test/live_api_test.dart \
-            --dart-define=LIVE_API=true \
-            --dart-define=LIVE_API_BASE=http://localhost:8080/api/v1 \
-            --dart-define=LIVE_ADMIN_EMAIL="$APP_ADMIN_EMAIL" \
-            --dart-define=LIVE_ADMIN_PASSWORD="$APP_ADMIN_PASSWORD"
+        run: scripts/ci/api_check.sh backend/target/platform-api-*.jar smoke
       - name: Live authentication rate-limit test
+        run: scripts/ci/api_check.sh backend/target/platform-api-*.jar rate-limit
+      - uses: actions/upload-artifact@v7
+        with:
+          name: backend-test-jar
+          path: backend/target/platform-api-*.jar
+          if-no-files-found: error
+          retention-days: 3
+
+  mysql-upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.4
         env:
-          APP_RATE_LIMIT_AUTH_PER_MINUTE: '2'
-          API_BASE: http://localhost:8081/api/v1
+          MYSQL_ROOT_PASSWORD: upgrade-root-fixture-password
+          MYSQL_DATABASE: deglooroneupgrade
+          MYSQL_USER: degloorone_upgrade
+          MYSQL_PASSWORD: synthetic_upgrade_database_secret_4829361075
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      DEGLOOR_CI_DISPOSABLE: 'true'
+      DEGLOOR_UPGRADE_DB_USER: degloorone_upgrade
+      DEGLOOR_UPGRADE_DB_PASSWORD: synthetic_upgrade_database_secret_4829361075
+      SPRING_DATASOURCE_USERNAME: degloorone_upgrade
+      SPRING_DATASOURCE_PASSWORD: synthetic_upgrade_database_secret_4829361075
+      SPRING_PROFILES_ACTIVE: production
+      APP_CORS_ORIGIN: https://release.degloorone.example.com
+      APP_TRUSTED_PROXY_IP: 127.0.0.1
+      APP_ADMIN_ROLE: SUPER_ADMIN
+      APP_DEMO_DATA_ENABLED: 'false'
+      APP_PAYMENT_SANDBOX_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - name: Configure isolated upgrade database
         run: |
-          java -jar backend/target/platform-api-*.jar --server.port=8081 > /tmp/degloor-rate-api.log 2>&1 &
-          PID=$!
-          trap 'kill "$PID" || true; cat /tmp/degloor-rate-api.log' EXIT
-          for attempt in $(seq 1 60); do
-            if curl -fsS http://localhost:8081/actuator/health; then break; fi
-            sleep 2
-          done
-          curl -fsS http://localhost:8081/actuator/health
-          python3 scripts/rate_limit_smoke.py
+          echo 'DEGLOOR_UPGRADE_JDBC_URL=jdbc:mysql://127.0.0.1:${{ job.services.mysql.ports[3306] }}/deglooroneupgrade?sslMode=REQUIRED' >> "$GITHUB_ENV"
+          echo 'SPRING_DATASOURCE_URL=jdbc:mysql://127.0.0.1:${{ job.services.mysql.ports[3306] }}/deglooroneupgrade?sslMode=REQUIRED&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true' >> "$GITHUB_ENV"
+      - name: Test populated V10 to V12 upgrade and rejection checks
+        run: mvn -B -f backend/pom.xml verify
+      - name: Isolated test administrator provisioning
+        env:
+          APP_PROVISIONING_ONLY: 'true'
+          APP_ADMIN_EMAIL: upgrade-admin@example.invalid
+          APP_ADMIN_PASSWORD: synthetic_upgrade_admin_secret_937501
+        run: java -jar backend/target/platform-api-*.jar --server.address=127.0.0.1 --server.port=18080
+      - name: Validate production profile after upgrade
+        run: scripts/ci/api_check.sh backend/target/platform-api-*.jar production
+
   web:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: web
@@ -93,18 +127,26 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       - run: npm ci
       - run: npm test
       - run: npm run build
       - name: Production npm dependency audit
         run: npm audit --omit=dev --audit-level=high
+
   mobile:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: mobile
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.50.4'
@@ -114,10 +156,58 @@ jobs:
       - run: flutter test --no-pub
       - name: Android debug build
         run: flutter build apk --debug --dart-define=API_BASE=http://10.0.2.2:8080/api/v1
-
       - uses: actions/upload-artifact@v7
         with:
           name: degloor-one-android-debug-not-for-release
           path: mobile/build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
           retention-days: 7
+
+  mobile-integration:
+    needs: backend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-password
+          MYSQL_DATABASE: deglooroneci
+          MYSQL_USER: degloorone
+          MYSQL_PASSWORD: ci-only-password
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      DEGLOOR_CI_DISPOSABLE: 'true'
+      APP_DEMO_DATA_ENABLED: 'false'
+      SPRING_DATASOURCE_USERNAME: degloorone
+      SPRING_DATASOURCE_PASSWORD: ci-only-password
+      APP_ADMIN_EMAIL: admin@example.invalid
+      APP_ADMIN_PASSWORD: ci-admin-only-password
+      APP_ADMIN_ROLE: SUPER_ADMIN
+      APP_PAYMENT_SANDBOX_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v8
+        with:
+          name: backend-test-jar
+          path: backend/target
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.4'
+          channel: stable
+      - run: flutter pub get
+        working-directory: mobile
+      - name: Live mobile API integration
+        env:
+          SPRING_DATASOURCE_URL: jdbc:mysql://127.0.0.1:${{ job.services.mysql.ports[3306] }}/deglooroneci?sslMode=REQUIRED&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true
+        run: scripts/ci/api_check.sh backend/target/platform-api-*.jar mobile
