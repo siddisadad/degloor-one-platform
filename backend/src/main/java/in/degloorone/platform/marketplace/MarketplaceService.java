@@ -56,7 +56,7 @@ public class MarketplaceService {
     private static final String SUMMARY_SQL="SELECT o.*,pay.method AS payment_method,pay.status AS payment_status,d.id AS delivery_id,d.status AS delivery_status FROM orders o JOIN payments pay ON pay.order_id=o.id LEFT JOIN deliveries d ON d.order_id=o.id ";
     private static final RowMapper<OrderSummary> SUMMARY=(r,n)->new OrderSummary(r.getObject("id",UUID.class),
         r.getObject("business_id",UUID.class),r.getString("business_name"),r.getString("customer_name"),r.getString("fulfillment"),
-        r.getString("status"),r.getBigDecimal("subtotal"),r.getString("payment_method"),r.getString("payment_status"),r.getObject("created_at",OffsetDateTime.class),r.getString("delivery_mode"),r.getBigDecimal("delivery_fee"),r.getBigDecimal("total"),r.getObject("delivery_id",UUID.class),r.getString("delivery_status"),r.getObject("offer_id",UUID.class),r.getString("offer_title"),r.getBigDecimal("discount_amount"));
+        r.getString("status"),r.getBigDecimal("subtotal"),r.getString("payment_method"),r.getString("payment_status"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"created_at"),r.getString("delivery_mode"),r.getBigDecimal("delivery_fee"),r.getBigDecimal("total"),r.getObject("delivery_id",UUID.class),r.getString("delivery_status"),r.getObject("offer_id",UUID.class),r.getString("offer_title"),r.getBigDecimal("discount_amount"));
     private static ResponseStatusException error(HttpStatus status,String message){return new ResponseStatusException(status,message);}
     private static ResponseStatusException conflict(String message){return error(HttpStatus.CONFLICT,message);}
     private static ResponseStatusException missing(){return error(HttpStatus.NOT_FOUND,"Item or order not found");}
@@ -103,7 +103,7 @@ public class MarketplaceService {
         int quantity=input.quantity()+existing.map(Line::quantity).orElse(0);
         if(quantity>99||!p.canBuy(quantity))throw conflict("Requested quantity is unavailable");
         if(existing.isEmpty()&&current.size()>=50)throw conflict("Cart can contain at most 50 different products");
-        db.update("INSERT INTO carts(user_id) VALUES (?) ON CONFLICT DO NOTHING",user);
+        db.update("INSERT INTO carts(user_id) VALUES (?) ON DUPLICATE KEY UPDATE user_id=user_id",user);
         if(existing.isPresent())db.update("UPDATE cart_items SET quantity=? WHERE id=? AND user_id=?",quantity,existing.get().id(),user);
         else db.update("INSERT INTO cart_items(id,user_id,product_id,quantity) VALUES (?,?,?,?)",UUID.randomUUID(),user,p.id(),quantity);
         db.update("UPDATE carts SET updated_at=now() WHERE user_id=?",user);
@@ -148,7 +148,7 @@ public class MarketplaceService {
         String address=null;DeliveryZones.Zone zone=null;BigDecimal fee=ZERO;
         if(input.fulfillment()==Fulfillment.DELIVERY){
             if(input.addressId()==null)throw error(HttpStatus.BAD_REQUEST,"Select a saved delivery address");
-            List<String> snapshots=db.query("SELECT jsonb_build_object('recipientName',recipient_name,'phone',phone,'line1',line1,'line2',line2,'area',area,'postalCode',postal_code,'cityId',city_id)::text FROM addresses WHERE id=? AND user_id=? AND city_id=?",
+            List<String> snapshots=db.query("SELECT JSON_OBJECT('recipientName',recipient_name,'phone',phone,'line1',line1,'line2',line2,'area',area,'postalCode',postal_code,'cityId',city_id) FROM addresses WHERE id=? AND user_id=? AND city_id=?",
                 (r,n)->r.getString(1),input.addressId(),user,first.cityId());
             if(snapshots.isEmpty())throw error(HttpStatus.BAD_REQUEST,"Select your own address in the business city");
             address=snapshots.getFirst();
@@ -161,12 +161,12 @@ public class MarketplaceService {
         if(fee.compareTo(expected)!=0)throw conflict("Delivery fee changed. Review the delivery quote.");
         UUID order=UUID.randomUUID();
         String customer=db.queryForObject("SELECT display_name FROM users WHERE id=?",String.class,user);
-        db.update("INSERT INTO orders(id,customer_id,business_id,business_name,customer_name,fulfillment,address_snapshot,subtotal,status,idempotency_key,request_fingerprint,delivery_mode,delivery_fee,offer_id,offer_title,discount_amount) VALUES (?,?,?,?,?,?,CAST(? AS jsonb),?,'PLACED',?,?,?,?,?,?,?)",
-            order,user,first.businessId(),first.businessName(),customer,input.fulfillment().name(),address,cart.subtotal(),input.idempotencyKey(),fingerprint,mode.name(),fee,cart.appliedOffer()==null?null:cart.appliedOffer().id(),cart.appliedOffer()==null?null:cart.appliedOffer().title(),cart.discountAmount());
+        db.update("INSERT INTO orders(id,customer_id,business_id,business_name,customer_name,fulfillment,address_snapshot,subtotal,status,idempotency_key,request_fingerprint,delivery_mode,delivery_fee,offer_id,offer_title,discount_amount,total) VALUES (?,?,?,?,?,?,CAST(? AS JSON),?,'PLACED',?,?,?,?,?,?,?,?)",
+            order,user,first.businessId(),first.businessName(),customer,input.fulfillment().name(),address,cart.subtotal(),input.idempotencyKey(),fingerprint,mode.name(),fee,cart.appliedOffer()==null?null:cart.appliedOffer().id(),cart.appliedOffer()==null?null:cart.appliedOffer().title(),cart.discountAmount(),cart.netSubtotal().add(fee));
         for(Line line:lines){
             Product product=line.product();boolean tracked=product.quantity()!=null;
             if(tracked){
-                int changed=db.update("UPDATE products SET stock_quantity=stock_quantity-?,in_stock=(stock_quantity-?>0),updated_at=now() WHERE id=? AND stock_quantity>=?",line.quantity(),line.quantity(),product.id(),line.quantity());
+                int changed=db.update("UPDATE products SET in_stock=(stock_quantity-?>0),stock_quantity=stock_quantity-?,updated_at=now() WHERE id=? AND stock_quantity>=?",line.quantity(),line.quantity(),product.id(),line.quantity());
                 if(changed!=1)throw conflict("Stock changed; review your cart");
             }
             db.update("INSERT INTO order_items(id,order_id,product_id,product_name,variant_label,unit_price,quantity,reserved_stock) VALUES (?,?,?,?,?,?,?,?)",
@@ -197,11 +197,11 @@ public class MarketplaceService {
     }
     private Order detail(UUID id){
         OrderSummary summary=db.query(SUMMARY_SQL+"WHERE o.id=?",SUMMARY,id).stream().findFirst().orElseThrow(MarketplaceService::missing);
-        String snapshot=db.queryForObject("SELECT address_snapshot::text FROM orders WHERE id=?",String.class,id);
+        String snapshot=db.queryForObject("SELECT address_snapshot FROM orders WHERE id=?",String.class,id);
         JsonNode address=null;
         try{if(snapshot!=null)address=json.readTree(snapshot);}catch(Exception e){throw new IllegalStateException("Invalid persisted address",e);}
         List<OrderItem> items=db.query("SELECT * FROM order_items WHERE order_id=? ORDER BY product_name,product_id",(r,n)->new OrderItem(r.getObject("product_id",UUID.class),r.getString("product_name"),r.getString("variant_label"),r.getBigDecimal("unit_price"),r.getInt("quantity")),id);
-        List<History> history=db.query("SELECT status,created_at FROM order_status_history WHERE order_id=? ORDER BY created_at,id",(r,n)->new History(r.getString(1),r.getObject(2,OffsetDateTime.class)),id);
+        List<History> history=db.query("SELECT status,created_at FROM order_status_history WHERE order_id=? ORDER BY created_at,id",(r,n)->new History(r.getString(1),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,2)),id);
         return new Order(summary,address,items,history);
     }
     private LockedOrder lockOrder(UUID id){

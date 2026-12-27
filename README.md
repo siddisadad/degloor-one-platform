@@ -5,20 +5,32 @@ Single product monorepo, based on the twenty DEGLOOR ONE v1.0 specification docu
 
 ## Start developing
 
-Install Git, Java 21 + Maven 3.9 (for native backend development), Node.js 22.12+ (for web), Flutter SDK (for mobile), and a local MySQL 8.4 server. Copy `.env.example` to `.env` and replace the example database credentials with your local MySQL credentials. Create the local `degloorone` database, then start the backend and web processes directly. If testing admin verification, supply a new local test administrator email and password (12+ characters, max 72 UTF-8 bytes). The bootstrap will refuse to elevate an existing non-admin account. Remove bootstrap variables after successful initial provisioning. Do not commit `.env`.
+Install Git, Java 21 + Maven 3.9, Node.js 22.12+, Flutter SDK and MySQL 8.4. Use a dedicated local MySQL account (never root for the API). As a local DBA, create the database and grant privileges on that database only; replace the placeholder password before running:
 
-```sh
-Copy-Item .env.example .env
-# Edit .env first, then start MySQL on localhost:3306.
+```sql
+CREATE DATABASE degloorone CHARACTER SET utf8mb4;
+CREATE USER 'degloorone'@'localhost' IDENTIFIED BY 'REPLACE_WITH_LOCAL_SECRET';
+GRANT ALL PRIVILEGES ON degloorone.* TO 'degloorone'@'localhost';
+```
 
+Set environment variables in the **same PowerShell terminal** that starts Spring Boot. Copying `.env.example` alone does not load variables into Spring.
+
+```powershell
+$env:SPRING_DATASOURCE_URL = 'jdbc:mysql://localhost:3306/degloorone?useSSL=false&allowPublicKeyRetrieval=true&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true'
+$env:SPRING_DATASOURCE_USERNAME = 'degloorone'
+$env:SPRING_DATASOURCE_PASSWORD = Read-Host 'Local database password'
+$env:APP_DEMO_DATA_ENABLED = 'false'
+# Optional first-time test admin: set APP_ADMIN_EMAIL, APP_ADMIN_PASSWORD, APP_ADMIN_ROLE=SUPER_ADMIN.
 cd backend
 mvn spring-boot:run
 
-# In another terminal:
+# In another terminal, from the repository root:
 cd web
-npm install
+npm ci
 npm run dev
 ```
+
+The bootstrap refuses to elevate an existing non-admin account. Remove bootstrap environment variables after initial provisioning. Do not commit credentials. If you already ran the PostgreSQL version, do **not** point MySQL at a PostgreSQL data directory or edit Flyway history; use a reviewed, separately tested data migration. Existing MySQL V1–V10 databases upgrade through V11–V12. Back up before upgrading; invalid or duplicate legacy rows must be reviewed rather than deleted automatically.
 
 Web app: http://localhost:5173 · API base: http://localhost:8080/api/v1 · Swagger UI: http://localhost:8080/swagger-ui.html · Health: http://localhost:8080/actuator/health. OpenAPI JSON is at http://localhost:8080/v3/api-docs. Swagger UI and OpenAPI are disabled in the production profile.
 
@@ -31,7 +43,7 @@ Web app: http://localhost:5173 · API base: http://localhost:8080/api/v1 · Swag
 5. Explore or search public listings on web and Flutter; only approved businesses and published products appear.
 6. Use the Admin queue to reject or request changes with a note; owners can edit and resubmit pending/rejected/changes-requested submissions.
 
-No real business, identity, or payment data is seeded. The Degloor city entry is the initial location. Never enter real personal data into the development preview.
+No real business, identity, or payment data is seeded. Labeled demo listings are opt-in at initial V10 migration only and prohibited in production. The Degloor city entry is the initial location. Never enter real personal data into the development preview.
 
 ## New in v0.2.0
 
@@ -110,7 +122,7 @@ Test with synthetic accounts only: candidate saves a profile and enables alerts,
 - Customer account, address book, cart, quote-based checkout, cash on pickup/delivery, optional UPI simulation, order tracking, reviews, support tickets, notifications and preferences.
 - Business onboarding and catalogue/order management, service-provider application/availability/booking workflow, courier application/availability/assigned deliveries and job seeker profile/applications.
 - Real v0.8 API integration; session rotation, in-memory token handling, authenticated routes, request timeouts, retry-safe checkout/service requests and server-authoritative access checks. Release client requires HTTPS.
-- Flutter analyzer, automated widget/client tests, and an opt-in integration test against a disposable real API and PostgreSQL. CI definition includes the mobile tests and live API test.
+- Flutter analyzer, automated widget/client tests, and an opt-in integration test against a disposable real API and MySQL. CI definition includes the mobile tests and live API test.
 - Native-device builds, release signing, existing store app identifiers, complete localization, GPS/OTP, push notifications, real payment integration and production security testing remain release gates. Advanced administrative and employer operations stay on the web client. No schema or backend contract change.
 
 See [mobile setup](mobile/README.md) and [validation](docs/VALIDATION.md) for the verified scope.
@@ -141,3 +153,7 @@ scripts/                smoke and regression tests
 See [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) and [docs/API.md](docs/API.md). Run `mvn -f backend/pom.xml verify` and `cd web && npm test && npm run build`. Against a locally running API connected to a disposable database, export `APP_ADMIN_EMAIL` and `APP_ADMIN_PASSWORD` from your local `.env` safely, then `python3 scripts/smoke.py`. The smoke test deliberately creates test users and listings; do not run against a live environment. CI does these checks automatically once GitHub Actions executes.
 
 This development increment implements cart, orders, manual cash recording, the opt-in local payment sandbox, platform delivery coordination, local service requests, verified reviews, in-app notifications, support, employment, promotions and business analytics. No live online payment processing, live courier service, refunds, service payments, paid subscription billing or external notification channels are implemented. Do not deploy it publicly. Before a pilot, implement rate limits, account recovery/email verification, secure client token persistence, admin MFA, session cleanup, telemetry, privacy policy, TLS, dependency scanning, and security/load testing. See the documentation for details.
+
+## MySQL release-candidate remediation
+
+See [deployment and recovery instructions](docs/MYSQL_RELEASE_READINESS.md). This is not a production launch approval.

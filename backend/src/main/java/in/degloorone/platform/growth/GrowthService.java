@@ -28,9 +28,9 @@ public class GrowthService {
     public record BusinessRef(UUID id,String name,String cityName){}
     private static final String OFFER_SQL="SELECT o.*,b.name business_name,b.city_id FROM offers o JOIN businesses b ON b.id=o.business_id JOIN users u ON u.id=b.owner_id ";
     private static final String LIVE_OFFER="o.status='ACTIVE' AND b.status='APPROVED' AND u.active AND o.starts_at<=CURRENT_TIMESTAMP(6) AND o.ends_at>CURRENT_TIMESTAMP(6)";
-    private static final RowMapper<Offer> OFFER=(r,n)->new Offer(r.getObject("id",UUID.class),r.getObject("business_id",UUID.class),r.getString("business_name"),r.getObject("city_id",UUID.class),r.getString("title"),r.getString("description"),r.getString("discount_type"),r.getBigDecimal("discount_value"),r.getBigDecimal("minimum_subtotal"),r.getObject("starts_at",OffsetDateTime.class),r.getObject("ends_at",OffsetDateTime.class),r.getString("status"));
+    private static final RowMapper<Offer> OFFER=(r,n)->new Offer(r.getObject("id",UUID.class),r.getObject("business_id",UUID.class),r.getString("business_name"),r.getObject("city_id",UUID.class),r.getString("title"),r.getString("description"),r.getString("discount_type"),r.getBigDecimal("discount_value"),r.getBigDecimal("minimum_subtotal"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"starts_at"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"ends_at"),r.getString("status"));
     private static final String FEATURE_SQL="SELECT f.*,b.name business_name,b.city_id,c.name city_name,p.name product_name,p.variant_label,p.price,p.in_stock FROM featured_placements f JOIN businesses b ON b.id=f.business_id JOIN cities c ON c.id=b.city_id JOIN users u ON u.id=b.owner_id LEFT JOIN products p ON p.id=f.product_id ";
-    private static final RowMapper<Feature> FEATURE=(r,n)->new Feature(r.getObject("id",UUID.class),r.getObject("business_id",UUID.class),r.getString("business_name"),r.getObject("product_id",UUID.class),r.getString("product_name"),r.getString("variant_label"),r.getBigDecimal("price"),(Boolean)r.getObject("in_stock"),r.getObject("city_id",UUID.class),r.getString("city_name"),r.getObject("starts_at",OffsetDateTime.class),r.getObject("ends_at",OffsetDateTime.class),r.getBoolean("active"));
+    private static final RowMapper<Feature> FEATURE=(r,n)->new Feature(r.getObject("id",UUID.class),r.getObject("business_id",UUID.class),r.getString("business_name"),r.getObject("product_id",UUID.class),r.getString("product_name"),r.getString("variant_label"),r.getBigDecimal("price"),(Boolean)r.getObject("in_stock"),r.getObject("city_id",UUID.class),r.getString("city_name"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"starts_at"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"ends_at"),r.getBoolean("active"));
     private static final RowMapper<Plan> PLAN=(r,n)->new Plan(r.getString("code"),r.getString("name"),r.getString("description"),r.getBigDecimal("monthly_price"),r.getBoolean("active"));
     private static final ZoneId IST=ZoneId.of("Asia/Kolkata");
     private static ResponseStatusException bad(String message){return new ResponseStatusException(HttpStatus.BAD_REQUEST,message);}
@@ -38,11 +38,11 @@ public class GrowthService {
     private static ResponseStatusException missing(){return new ResponseStatusException(HttpStatus.NOT_FOUND,"Growth record not found");}
     private static ResponseStatusException forbidden(){return new ResponseStatusException(HttpStatus.FORBIDDEN,"Approved business ownership required");}
     static String text(String s){return Objects.requireNonNullElse(s,"").strip();}
-    private void lockActor(UUID actor){db.queryForObject("SELECT id FROM users WHERE id=? AND active FOR KEY SHARE",UUID.class,actor);}
+    private void lockActor(UUID actor){db.queryForObject("SELECT id FROM users WHERE id=? AND active FOR SHARE",UUID.class,actor);}
     private void audit(UUID actor,String action,UUID entity,String details){db.update("INSERT INTO audit_logs(id,actor_id,action,entity_id,details) VALUES (?,?,?,?,?)",UUID.randomUUID(),actor,action,entity,details);}
     void requireOwner(UUID user,UUID business){if(!Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM businesses WHERE id=? AND owner_id=? AND status='APPROVED')",Boolean.class,business,user)))throw forbidden();}
     private void lockBusiness(UUID business,UUID user){
-        if(db.query("SELECT id FROM businesses WHERE id=? AND status='APPROVED' AND (CAST(? AS uuid) IS NULL OR owner_id=?) FOR UPDATE",(r,n)->r.getObject(1,UUID.class),business,user,user).isEmpty())throw user==null?missing():forbidden();
+        if(db.query("SELECT id FROM businesses WHERE id=? AND status='APPROVED' AND (? IS NULL OR owner_id=?) FOR UPDATE",(r,n)->r.getObject(1,UUID.class),business,user,user).isEmpty())throw user==null?missing():forbidden();
     }
     // Called within checkout after its inventory locks. Offer writes take the same business row exclusively.
     public void lockCheckout(UUID business){
@@ -61,7 +61,7 @@ public class GrowthService {
         lockActor(user);lockBusiness(business,user);window(b.startsAt(),b.endsAt());
         if(b.discountType()==DiscountType.PERCENT&&b.discountValue().compareTo(new BigDecimal("90"))>0)throw bad("Percentage discount must be at most 90%");
         if(b.discountType()==DiscountType.FIXED&&b.discountValue().compareTo(b.minimumSubtotal())>=0)throw bad("Fixed discount must be below the minimum basket value");
-        if(db.queryForObject("SELECT count(*) FROM offers WHERE business_id=? AND status<>'REMOVED' AND ends_at>statement_timestamp()",Long.class,business)>=50)throw conflict("At most 50 unexpired offers per business");
+        if(db.queryForObject("SELECT count(*) FROM offers WHERE business_id=? AND status<>'REMOVED' AND ends_at>UTC_TIMESTAMP(6)",Long.class,business)>=50)throw conflict("At most 50 unexpired offers per business");
         UUID id=UUID.randomUUID();
         db.update("INSERT INTO offers(id,business_id,title,description,discount_type,discount_value,minimum_subtotal,starts_at,ends_at) VALUES (?,?,?,?,?,?,?,?,?)",id,business,text(b.title()),text(b.description()),b.discountType().name(),b.discountValue(),b.minimumSubtotal(),b.startsAt(),b.endsAt());
         audit(user,"OFFER_CREATE",id,"Created scheduled offer");return offer(id);
@@ -96,8 +96,10 @@ public class GrowthService {
     }
     @Transactional public Feature saveFeature(UUID actor,FeatureInput b){
         lockActor(actor);lockBusiness(b.businessId(),null);validateTarget(b.businessId(),b.productId());window(b.startsAt(),b.endsAt());
-        UUID id=db.queryForObject("INSERT INTO featured_placements(id,business_id,product_id,starts_at,ends_at) VALUES (?,?,?,?,?) "+
-            "ON CONFLICT(business_id,product_id) DO UPDATE SET starts_at=excluded.starts_at,ends_at=excluded.ends_at,active=true,updated_at=now() RETURNING id",UUID.class,UUID.randomUUID(),b.businessId(),b.productId(),b.startsAt(),b.endsAt());
+        var existing=db.query("SELECT id FROM featured_placements WHERE business_id=? AND product_id <=> ? FOR UPDATE",(r,n)->r.getObject(1,UUID.class),b.businessId(),b.productId());
+        UUID id=existing.isEmpty()?UUID.randomUUID():existing.getFirst();
+        if(existing.isEmpty())db.update("INSERT INTO featured_placements(id,business_id,product_id,starts_at,ends_at) VALUES (?,?,?,?,?)",id,b.businessId(),b.productId(),b.startsAt(),b.endsAt());
+        else db.update("UPDATE featured_placements SET starts_at=?,ends_at=?,active=true,updated_at=now() WHERE id=?",b.startsAt(),b.endsAt(),id);
         audit(actor,"FEATURE_SAVE",id,"Scheduled labelled placement");return feature(id);
     }
     @Transactional public Feature featureStatus(UUID actor,UUID id,boolean active){
@@ -110,7 +112,7 @@ public class GrowthService {
     @Transactional public Plan savePlan(UUID actor,String code,PlanInput b){
         lockActor(actor);if(!code.matches("[A-Z][A-Z0-9_]{0,29}"))throw bad("Invalid plan code");
         if(code.equals("FREE")&&(!b.active()||b.monthlyPrice()==null||b.monthlyPrice().signum()!=0))throw bad("Free base plan must remain active and zero-priced");
-        db.update("INSERT INTO subscription_plans(code,name,description,monthly_price,active) VALUES (?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET name=excluded.name,description=excluded.description,monthly_price=excluded.monthly_price,active=excluded.active,updated_at=now()",code,text(b.name()),text(b.description()),b.monthlyPrice(),b.active());
+        db.update("INSERT INTO subscription_plans(code,name,description,monthly_price,active) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE name=VALUES(name),description=VALUES(description),monthly_price=VALUES(monthly_price),active=VALUES(active),updated_at=now()",code,text(b.name()),text(b.description()),b.monthlyPrice(),b.active());
         audit(actor,"PLAN_SAVE",UUID.nameUUIDFromBytes(code.getBytes(StandardCharsets.UTF_8)),"Plan "+code+" metadata updated");return db.queryForObject("SELECT * FROM subscription_plans WHERE code=?",PLAN,code);
     }
     public Subscription subscription(UUID user,UUID id){requireOwner(user,id);return adminSubscription(id);}
@@ -125,11 +127,11 @@ public class GrowthService {
         lockActor(actor);lockBusiness(id,null);LocalDate today=LocalDate.now(IST);
         if(b.startsOn().isBefore(today)||b.startsOn().isAfter(today.plusDays(90))||b.endsOn().isBefore(b.startsOn())||b.endsOn().isAfter(b.startsOn().plusDays(365)))throw bad("Assignment must start today through 90 days ahead and last at most 366 days");
         Plan plan=db.query("SELECT * FROM subscription_plans WHERE code=? AND active FOR SHARE",PLAN,b.planCode()).stream().findFirst().orElseThrow(()->bad("Choose an active plan"));
-        db.update("INSERT INTO business_subscriptions(business_id,plan_code,plan_name,monthly_price,starts_on,ends_on) VALUES (?,?,?,?,?,?) ON CONFLICT(business_id) DO UPDATE SET plan_code=excluded.plan_code,plan_name=excluded.plan_name,monthly_price=excluded.monthly_price,starts_on=excluded.starts_on,ends_on=excluded.ends_on,updated_at=now()",id,plan.code(),plan.name(),plan.monthlyPrice(),b.startsOn(),b.endsOn());
+        db.update("INSERT INTO business_subscriptions(business_id,plan_code,plan_name,monthly_price,starts_on,ends_on) VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE plan_code=VALUES(plan_code),plan_name=VALUES(plan_name),monthly_price=VALUES(monthly_price),starts_on=VALUES(starts_on),ends_on=VALUES(ends_on),updated_at=now()",id,plan.code(),plan.name(),plan.monthlyPrice(),b.startsOn(),b.endsOn());
         audit(actor,"SUBSCRIPTION_ASSIGN",id,"Manual plan "+plan.code()+" "+b.startsOn()+"–"+b.endsOn());return adminSubscription(id);
     }
     public List<BusinessRef> businesses(String q,int page,int size){
         if(q.length()>150)throw bad("Search too long");
-        return db.query("SELECT b.id,b.name,c.name city_name FROM businesses b JOIN cities c ON c.id=b.city_id WHERE b.status='APPROVED' AND (?='' OR strpos(lower(b.name),lower(?))>0) ORDER BY b.name,b.id LIMIT ? OFFSET ?",(r,n)->new BusinessRef(r.getObject(1,UUID.class),r.getString(2),r.getString(3)),q,q,size,BusinessService.offset(page,size));
+        return db.query("SELECT b.id,b.name,c.name city_name FROM businesses b JOIN cities c ON c.id=b.city_id WHERE b.status='APPROVED' AND (?='' OR LOCATE(LOWER(?),LOWER(b.name))>0) ORDER BY b.name,b.id LIMIT ? OFFSET ?",(r,n)->new BusinessRef(r.getObject(1,UUID.class),r.getString(2),r.getString(3)),q,q,size,BusinessService.offset(page,size));
     }
 }

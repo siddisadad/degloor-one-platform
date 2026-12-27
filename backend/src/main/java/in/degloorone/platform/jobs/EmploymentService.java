@@ -41,7 +41,7 @@ public class EmploymentService {
     private static final String APP_SQL="SELECT a.*,j.title job_title,j.status job_status,e.name employer_name,e.user_id employer_user FROM job_applications a JOIN jobs j ON j.id=a.job_id JOIN employer_profiles e ON e.id=j.employer_id ";
     private static final RowMapper<Employer> EMPLOYER=(r,n)->new Employer(r.getObject("id",UUID.class),r.getObject("user_id",UUID.class),r.getObject("city_id",UUID.class),r.getString("city_name"),r.getString("name"),r.getString("area"),r.getString("phone"),r.getString("description"),r.getString("status"),r.getString("review_note"));
     private static final RowMapper<Seeker> SEEKER=(r,n)->new Seeker(r.getObject("city_id",UUID.class),r.getString("city_name"),r.getString("name"),r.getString("phone"),r.getString("skills"),r.getString("education"),r.getInt("experience_years"),r.getString("summary"),r.getBoolean("alerts_enabled"),r.getString("alert_category"));
-    private static final RowMapper<PublicJob> PUBLIC=(r,n)->new PublicJob(r.getObject("id",UUID.class),r.getString("employer_name"),r.getObject("city_id",UUID.class),r.getString("city_name"),r.getString("title"),r.getString("category"),r.getString("area"),r.getString("description"),r.getString("requirements"),r.getString("employment_type"),r.getInt("vacancies"),r.getInt("vacancies")-r.getLong("hired_count"),r.getBigDecimal("salary_min"),r.getBigDecimal("salary_max"),r.getObject("apply_by",LocalDate.class),r.getObject("published_at",OffsetDateTime.class),r.getBoolean("employer_is_demo"));
+    private static final RowMapper<PublicJob> PUBLIC=(r,n)->new PublicJob(r.getObject("id",UUID.class),r.getString("employer_name"),r.getObject("city_id",UUID.class),r.getString("city_name"),r.getString("title"),r.getString("category"),r.getString("area"),r.getString("description"),r.getString("requirements"),r.getString("employment_type"),r.getInt("vacancies"),r.getInt("vacancies")-r.getLong("hired_count"),r.getBigDecimal("salary_min"),r.getBigDecimal("salary_max"),r.getObject("apply_by",LocalDate.class),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"published_at"),r.getBoolean("employer_is_demo"));
     private static final RowMapper<ManagedJob> MANAGED=(r,n)->new ManagedJob(PUBLIC.mapRow(r,n),r.getString("status"),r.getString("review_note"),r.getLong("application_count"));
     private static ResponseStatusException missing(){return new ResponseStatusException(HttpStatus.NOT_FOUND,"Employment record not found");}
     private static ResponseStatusException bad(String message){return new ResponseStatusException(HttpStatus.BAD_REQUEST,message);}
@@ -50,7 +50,7 @@ public class EmploymentService {
     private static LocalDate today(){return LocalDate.now(INDIA);}
     private static String clean(String value){return Objects.requireNonNullElse(value,"").strip();}
     private void city(UUID city){if(!Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM cities WHERE id=?)",Boolean.class,city)))throw bad("Unknown city");}
-    private void role(UUID user,String role){db.update("INSERT INTO user_roles(user_id,role_name) VALUES (?,?) ON CONFLICT DO NOTHING",user,role);}
+    private void role(UUID user,String role){db.update("INSERT INTO user_roles(user_id,role_name) VALUES (?,?) ON DUPLICATE KEY UPDATE user_id=user_id",user,role);}
     private void audit(UUID actor,String action,UUID entity,String details){db.update("INSERT INTO audit_logs(id,actor_id,action,entity_id,details) VALUES (?,?,?,?,?)",UUID.randomUUID(),actor,action,entity,details);}
     private void lockUser(UUID user){if(db.query("SELECT id FROM users WHERE id=? AND active FOR UPDATE",(r,n)->r.getObject(1,UUID.class),user).isEmpty())throw missing();}
     public Employer employer(UUID user){return db.query(EMPLOYER_SQL+"WHERE e.user_id=?",EMPLOYER,user).stream().findFirst().orElseThrow(EmploymentService::missing);}
@@ -58,9 +58,12 @@ public class EmploymentService {
     private Employer approved(UUID user){Employer e=employer(user);if(!e.status().equals("APPROVED"))throw forbidden();return e;}
     @Transactional public Employer submitEmployer(UUID user,EmployerInput b){
         lockUser(user);city(b.cityId());
-        int changed=db.update("INSERT INTO employer_profiles(id,user_id,city_id,name,area,phone,description) VALUES (?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET city_id=excluded.city_id,name=excluded.name,area=excluded.area,phone=excluded.phone,description=excluded.description,status='PENDING',review_note=NULL,updated_at=now() WHERE employer_profiles.status IN ('PENDING','REJECTED')",
-            UUID.randomUUID(),user,b.cityId(),clean(b.name()),clean(b.area()),b.phone(),clean(b.description()));
-        if(changed!=1)throw conflict("Verified identity changes require administrative review");
+        var existing=db.queryForList("SELECT status FROM employer_profiles WHERE user_id=? FOR UPDATE",String.class,user);
+        if(existing.isEmpty())db.update("INSERT INTO employer_profiles(id,user_id,city_id,name,area,phone,description) VALUES (?,?,?,?,?,?,?)",UUID.randomUUID(),user,b.cityId(),clean(b.name()),clean(b.area()),b.phone(),clean(b.description()));
+        else{
+            if(!Set.of("PENDING","REJECTED").contains(existing.getFirst()))throw conflict("Verified identity changes require administrative review");
+            db.update("UPDATE employer_profiles SET city_id=?,name=?,area=?,phone=?,description=?,status='PENDING',review_note=NULL,updated_at=now() WHERE user_id=?",b.cityId(),clean(b.name()),clean(b.area()),b.phone(),clean(b.description()),user);
+        }
         return employer(user);
     }
     public List<Employer> employers(String status,int page,int size){
@@ -81,7 +84,7 @@ public class EmploymentService {
     @Transactional public Seeker saveSeeker(UUID user,SeekerInput b){
         lockUser(user);city(b.cityId());
         db.update("INSERT INTO job_seeker_profiles(user_id,city_id,name,phone,skills,education,experience_years,summary,alerts_enabled,alert_category) VALUES (?,?,?,?,?,?,?,?,?,?) "+
-            "ON CONFLICT(user_id) DO UPDATE SET city_id=excluded.city_id,name=excluded.name,phone=excluded.phone,skills=excluded.skills,education=excluded.education,experience_years=excluded.experience_years,summary=excluded.summary,alerts_enabled=excluded.alerts_enabled,alert_category=excluded.alert_category,updated_at=now()",
+            "ON DUPLICATE KEY UPDATE city_id=VALUES(city_id),name=VALUES(name),phone=VALUES(phone),skills=VALUES(skills),education=VALUES(education),experience_years=VALUES(experience_years),summary=VALUES(summary),alerts_enabled=VALUES(alerts_enabled),alert_category=VALUES(alert_category),updated_at=now()",
             user,b.cityId(),clean(b.name()),b.phone(),clean(b.skills()),clean(b.education()),b.experienceYears(),clean(b.summary()),b.alertsEnabled(),clean(b.alertCategory()));
         role(user,"JOB_SEEKER");return seeker(user);
     }
@@ -146,8 +149,8 @@ public class EmploymentService {
         if(target==JobStatus.PUBLISHED){
             // One opt-in alert per new vacancy, same city and optional exact category. Honor global inbox preference.
             db.update("INSERT INTO notifications(id,user_id,event_key,event_type,title,message,entity_type,entity_id) "+
-                "SELECT gen_random_uuid(),s.user_id,?,'JOB_ALERT','New local vacancy','A new vacancy matches your job alert preferences.','JOB',? FROM job_seeker_profiles s JOIN users u ON u.id=s.user_id LEFT JOIN notification_preferences p ON p.user_id=s.user_id "+
-                "WHERE s.alerts_enabled AND u.active AND s.city_id=? AND (s.alert_category='' OR lower(s.alert_category)=lower(?)) AND s.user_id<>? AND COALESCE(p.in_app_enabled,true) ON CONFLICT(user_id,event_key) DO NOTHING",
+                "SELECT UUID(),s.user_id,?,'JOB_ALERT','New local vacancy','A new vacancy matches your job alert preferences.','JOB',? FROM job_seeker_profiles s JOIN users u ON u.id=s.user_id LEFT JOIN notification_preferences p ON p.user_id=s.user_id "+
+                "WHERE s.alerts_enabled AND u.active AND s.city_id=? AND (s.alert_category='' OR lower(s.alert_category)=lower(?)) AND s.user_id<>? AND COALESCE(p.in_app_enabled,true) ON DUPLICATE KEY UPDATE notifications.event_key=notifications.event_key",
                 "job-alert:"+id,id,j.city(),j.category(),j.owner());
         }
         if(target==JobStatus.REMOVED){
@@ -160,7 +163,7 @@ public class EmploymentService {
         return managed(id);
     }
     @Transactional public Application apply(UUID user,UUID id,Apply b){
-        if(db.query("SELECT id FROM users WHERE id=? AND active FOR NO KEY UPDATE",(r,n)->r.getObject(1,UUID.class),user).isEmpty())throw missing();
+        if(db.query("SELECT id FROM users WHERE id=? AND active FOR UPDATE",(r,n)->r.getObject(1,UUID.class),user).isEmpty())throw missing();
         LockedJob j=lockJob(id);if(j.owner().equals(user))throw conflict("Cannot apply to your own vacancy");if(j.employerDemo())throw conflict("Demo vacancies do not accept applications");
         String note=clean(b.coverNote());
         var existing=db.query("SELECT id,cover_note FROM job_applications WHERE job_id=? AND seeker_id=?",(r,n)->Map.entry(r.getObject(1,UUID.class),r.getString(2)),id,user);
@@ -172,7 +175,7 @@ public class EmploymentService {
         if(db.query("SELECT user_id FROM job_seeker_profiles WHERE user_id=? FOR SHARE",(r,n)->r.getObject(1,UUID.class),user).isEmpty())throw conflict("Create a job seeker profile first");
         Seeker s=seeker(user);UUID app=UUID.randomUUID();
         JsonNode snapshot=json.valueToTree(Map.of("name",s.name(),"phone",s.phone(),"cityName",s.cityName(),"skills",s.skills(),"education",s.education(),"experienceYears",s.experienceYears(),"summary",s.summary()));
-        db.update("INSERT INTO job_applications(id,job_id,seeker_id,candidate_snapshot,cover_note) VALUES (?,?,?,CAST(? AS jsonb),?)",app,id,user,snapshot.toString(),note);
+        db.update("INSERT INTO job_applications(id,job_id,seeker_id,candidate_snapshot,cover_note) VALUES (?,?,?,CAST(? AS JSON),?)",app,id,user,snapshot.toString(),note);
         history(app,ApplicationStatus.APPLIED);
         notifications.emit(j.owner(),"application:"+app+":APPLIED","JOB_APPLICATION_UPDATE","New job application","A candidate applied to your vacancy.","JOB_APPLICATION",app);
         notifications.emit(user,"application:"+app+":APPLIED","JOB_APPLICATION_UPDATE","Application submitted","Your application has been received.","JOB_APPLICATION",app);
@@ -183,8 +186,8 @@ public class EmploymentService {
         UUID id=r.getObject("id",UUID.class);boolean seeker=viewer.equals(r.getObject("seeker_id",UUID.class));
         boolean reveal=seeker||!r.getString("status").equals("WITHDRAWN");JsonNode snapshot=null;
         if(reveal)try{snapshot=json.readTree(r.getString("candidate_snapshot"));}catch(Exception e){throw new IllegalStateException("Invalid candidate snapshot",e);}
-        var history=db.query("SELECT status,created_at FROM job_application_history WHERE application_id=? ORDER BY created_at,id",(h,i)->new History(h.getString(1),h.getObject(2,OffsetDateTime.class)),id);
-        return new Application(id,r.getObject("job_id",UUID.class),r.getString("job_title"),r.getString("employer_name"),r.getString("job_status"),r.getString("status"),snapshot,reveal?r.getString("cover_note"):null,r.getObject("created_at",OffsetDateTime.class),history);
+        var history=db.query("SELECT status,created_at FROM job_application_history WHERE application_id=? ORDER BY created_at,id",(h,i)->new History(h.getString(1),in.degloorone.platform.config.MysqlJdbcConfig.utc(h,2)),id);
+        return new Application(id,r.getObject("job_id",UUID.class),r.getString("job_title"),r.getString("employer_name"),r.getString("job_status"),r.getString("status"),snapshot,reveal?r.getString("cover_note"):null,in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"created_at"),history);
     }
     public Application application(UUID user,UUID id){
         return db.query(APP_SQL+"WHERE a.id=? AND (a.seeker_id=? OR e.user_id=?)",(r,n)->row(r,n,user),id,user,user).stream().findFirst().orElseThrow(EmploymentService::missing);

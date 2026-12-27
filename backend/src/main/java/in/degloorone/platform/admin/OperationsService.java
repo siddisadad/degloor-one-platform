@@ -27,14 +27,14 @@ public class OperationsService {
     public record Settings(String publicNotice,int supportSlaHours,long revision,OffsetDateTime updatedAt){}
     public record Summary(long accounts,long suspendedAccounts,long activeSessions,long expiredSessions,long pendingBusinesses,long approvedBusinesses,long suspendedBusinesses,long openOrders,long openCases,long overdueCases,long unassignedCases,long reportedReviews,String databaseStatus,long uptimeSeconds,long rateLimitedRequests){}
     private static final Set<String> ROLES=Set.of("","CUSTOMER","BUSINESS_OWNER","BUSINESS_STAFF","SERVICE_PROVIDER","DELIVERY_PARTNER","JOB_SEEKER","EMPLOYER","ADMIN","SUPER_ADMIN");
-    private static final String ACCOUNT_SQL="SELECT u.id,u.email,u.display_name,u.active,u.created_at,ARRAY(SELECT role_name FROM user_roles WHERE user_id=u.id ORDER BY role_name) roles,(SELECT count(*) FROM sessions s WHERE s.user_id=u.id AND s.refresh_expires_at>now()) active_sessions FROM users u ";
-    private static final RowMapper<Account> ACCOUNT=(r,n)->new Account(r.getObject("id",UUID.class),r.getString("email"),r.getString("display_name"),r.getBoolean("active"),Arrays.asList((String[])r.getArray("roles").getArray()),r.getLong("active_sessions"),r.getObject("created_at",OffsetDateTime.class));
+    private static final String ACCOUNT_SQL="SELECT u.id,u.email,u.display_name,u.active,u.created_at,(SELECT GROUP_CONCAT(role_name ORDER BY role_name SEPARATOR ',') FROM user_roles WHERE user_id=u.id) roles,(SELECT count(*) FROM sessions s WHERE s.user_id=u.id AND s.refresh_expires_at>now()) active_sessions FROM users u ";
+    private static final RowMapper<Account> ACCOUNT=(r,n)->new Account(r.getObject("id",UUID.class),r.getString("email"),r.getString("display_name"),r.getBoolean("active"),r.getString("roles")==null?List.of():List.of(r.getString("roles").split(",")),r.getLong("active_sessions"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"created_at"));
     private static final String BUSINESS_SQL="SELECT b.*,(SELECT count(*) FROM orders o WHERE o.business_id=b.id AND o.status NOT IN ('COMPLETED','CANCELLED')) open_orders FROM businesses b ";
-    private static final RowMapper<Business> BUSINESS=(r,n)->new Business(r.getObject("id",UUID.class),r.getObject("owner_id",UUID.class),r.getString("name"),r.getString("category"),r.getString("area"),r.getString("status"),r.getString("review_note"),r.getLong("open_orders"),r.getObject("updated_at",OffsetDateTime.class));
-    private static final String OVERDUE="(c.status<>'RESOLVED' AND c.created_at+ps.support_sla_hours*interval '1 hour'<statement_timestamp())";
+    private static final RowMapper<Business> BUSINESS=(r,n)->new Business(r.getObject("id",UUID.class),r.getObject("owner_id",UUID.class),r.getString("name"),r.getString("category"),r.getString("area"),r.getString("status"),r.getString("review_note"),r.getLong("open_orders"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"updated_at"));
+    private static final String OVERDUE="(c.status<>'RESOLVED' AND DATE_ADD(c.created_at,INTERVAL ps.support_sla_hours HOUR)<UTC_TIMESTAMP(6))";
     private static final String CASE_SQL="SELECT c.id,c.subject,c.status,c.priority,c.assigned_admin_id,u.display_name assigned_admin_name,c.created_at,c.updated_at,"+OVERDUE+" overdue FROM complaints c CROSS JOIN platform_settings ps LEFT JOIN users u ON u.id=c.assigned_admin_id ";
-    private static final RowMapper<Case> CASE=(r,n)->new Case(r.getObject("id",UUID.class),r.getString("subject"),r.getString("status"),r.getString("priority"),r.getObject("assigned_admin_id",UUID.class),r.getString("assigned_admin_name"),r.getBoolean("overdue"),r.getObject("created_at",OffsetDateTime.class),r.getObject("updated_at",OffsetDateTime.class));
-    private static final RowMapper<Settings> SETTINGS=(r,n)->new Settings(r.getString("public_notice"),r.getInt("support_sla_hours"),r.getLong("revision"),r.getObject("updated_at",OffsetDateTime.class));
+    private static final RowMapper<Case> CASE=(r,n)->new Case(r.getObject("id",UUID.class),r.getString("subject"),r.getString("status"),r.getString("priority"),r.getObject("assigned_admin_id",UUID.class),r.getString("assigned_admin_name"),r.getBoolean("overdue"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"created_at"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"updated_at"));
+    private static final RowMapper<Settings> SETTINGS=(r,n)->new Settings(r.getString("public_notice"),r.getInt("support_sla_hours"),r.getLong("revision"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"updated_at"));
     private static ResponseStatusException bad(String msg){return new ResponseStatusException(HttpStatus.BAD_REQUEST,msg);}
     private static ResponseStatusException conflict(String msg){return new ResponseStatusException(HttpStatus.CONFLICT,msg);}
     private static ResponseStatusException forbidden(){return new ResponseStatusException(HttpStatus.FORBIDDEN,"Administrative permission denied");}
@@ -44,7 +44,7 @@ public class OperationsService {
     // Serialize access/role/assignment/settings changes before taking row locks. Recheck actor roles in the transaction.
     private Account administrator(UUID actor){
         db.queryForObject("SELECT id FROM platform_settings WHERE id=1 FOR UPDATE",Integer.class);
-        if(db.query("SELECT id FROM users WHERE id=? AND active FOR KEY SHARE",(r,n)->r.getObject(1,UUID.class),actor).isEmpty())throw forbidden();
+        if(db.query("SELECT id FROM users WHERE id=? AND active FOR SHARE",(r,n)->r.getObject(1,UUID.class),actor).isEmpty())throw forbidden();
         Account a=account(actor);
         if(!a.active()||!privileged(a))throw forbidden();
         return a;
@@ -52,14 +52,14 @@ public class OperationsService {
     private Account account(UUID id){return db.query(ACCOUNT_SQL+"WHERE u.id=?",ACCOUNT,id).stream().findFirst().orElseThrow(OperationsService::missing);}
     private Account target(Account actor,UUID id){
         if(actor.id().equals(id))throw conflict("You cannot change your own administrative access");
-        if(db.query("SELECT id FROM users WHERE id=? FOR NO KEY UPDATE",(r,n)->r.getObject(1,UUID.class),id).isEmpty())throw missing();
+        if(db.query("SELECT id FROM users WHERE id=? FOR UPDATE",(r,n)->r.getObject(1,UUID.class),id).isEmpty())throw missing();
         Account subject=account(id);
         if(subject.roles().contains("SUPER_ADMIN")||privileged(subject)&&!actor.roles().contains("SUPER_ADMIN"))throw forbidden();
         return subject;
     }
     public List<Account> accounts(String q,String role,Boolean active,int page,int size){
         if(q.length()>150||!ROLES.contains(role))throw bad("Invalid account filter");
-        return db.query(ACCOUNT_SQL+"WHERE (?='' OR strpos(lower(u.email||' '||u.display_name),lower(?))>0) AND (?='' OR EXISTS(SELECT 1 FROM user_roles ur WHERE ur.user_id=u.id AND ur.role_name=?)) AND (CAST(? AS boolean) IS NULL OR u.active=?) ORDER BY u.created_at DESC,u.id LIMIT ? OFFSET ?",ACCOUNT,q,q,role,role,active,active,size,BusinessService.offset(page,size));
+        return db.query(ACCOUNT_SQL+"WHERE (?='' OR LOCATE(LOWER(?),LOWER(CONCAT(u.email,' ',u.display_name)))>0) AND (?='' OR EXISTS(SELECT 1 FROM user_roles ur WHERE ur.user_id=u.id AND ur.role_name=?)) AND (? IS NULL OR u.active=?) ORDER BY u.created_at DESC,u.id LIMIT ? OFFSET ?",ACCOUNT,q,q,role,role,active,active,size,BusinessService.offset(page,size));
     }
     // Keep potentially stranded workflows out of the initial account-suspension operation.
     private boolean hasWork(UUID id){
@@ -107,13 +107,13 @@ public class OperationsService {
     }
     public List<Business> businesses(String q,String status,int page,int size){
         if(q.length()>150||!Set.of("","PENDING","APPROVED","REJECTED","CHANGES_REQUESTED","SUSPENDED").contains(status))throw bad("Invalid business filter");
-        return db.query(BUSINESS_SQL+"WHERE (?='' OR strpos(lower(b.name||' '||b.category||' '||b.area),lower(?))>0) AND (?='' OR b.status=?) ORDER BY b.updated_at DESC,b.id LIMIT ? OFFSET ?",BUSINESS,q,q,status,status,size,BusinessService.offset(page,size));
+        return db.query(BUSINESS_SQL+"WHERE (?='' OR LOCATE(LOWER(?),LOWER(CONCAT(b.name,' ',b.category,' ',b.area)))>0) AND (?='' OR b.status=?) ORDER BY b.updated_at DESC,b.id LIMIT ? OFFSET ?",BUSINESS,q,q,status,status,size,BusinessService.offset(page,size));
     }
     private Business business(UUID id){return db.query(BUSINESS_SQL+"WHERE b.id=?",BUSINESS,id).stream().findFirst().orElseThrow(OperationsService::missing);}
     @Transactional public Business businessAccess(UUID actor,UUID id,BusinessInput input){
         administrator(actor);
         Business initial=business(id);
-        db.queryForObject("SELECT id FROM users WHERE id=? FOR KEY SHARE",UUID.class,initial.ownerId());
+        db.queryForObject("SELECT id FROM users WHERE id=? FOR SHARE",UUID.class,initial.ownerId());
         if(db.query("SELECT id FROM businesses WHERE id=? FOR UPDATE",(r,n)->r.getObject(1,UUID.class),id).isEmpty())throw missing();
         Business old=business(id);
         if(old.ownerId().equals(actor))throw conflict("You cannot moderate your own business");
@@ -142,7 +142,7 @@ public class OperationsService {
     public List<Case> cases(String status,Priority priority,UUID assignee,boolean overdue,int page,int size){
         if(!Set.of("","OPEN","IN_REVIEW","RESOLVED").contains(status))throw bad("Invalid complaint status");
         String p=priority==null?"":priority.name();
-        return db.query(CASE_SQL+"WHERE (?='' OR c.status=?) AND (?='' OR c.priority=?) AND (CAST(? AS uuid) IS NULL OR c.assigned_admin_id=?) AND (NOT ? OR "+OVERDUE+") ORDER BY CASE c.priority WHEN 'URGENT' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'NORMAL' THEN 2 ELSE 3 END,c.created_at,c.id LIMIT ? OFFSET ?",CASE,status,status,p,p,assignee,assignee,overdue,size,BusinessService.offset(page,size));
+        return db.query(CASE_SQL+"WHERE (?='' OR c.status=?) AND (?='' OR c.priority=?) AND (? IS NULL OR c.assigned_admin_id=?) AND (NOT ? OR "+OVERDUE+") ORDER BY CASE c.priority WHEN 'URGENT' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'NORMAL' THEN 2 ELSE 3 END,c.created_at,c.id LIMIT ? OFFSET ?",CASE,status,status,p,p,assignee,assignee,overdue,size,BusinessService.offset(page,size));
     }
     private Case caseById(UUID id){return db.query(CASE_SQL+"WHERE c.id=?",CASE,id).stream().findFirst().orElseThrow(OperationsService::missing);}
     @Transactional public Case assign(UUID actor,UUID id,CaseInput input){
@@ -162,11 +162,11 @@ public class OperationsService {
     }
     public List<Audit> audit(String action,UUID actor,UUID entity,int page,int size){
         if(action.length()>80)throw bad("Invalid audit action");
-        return db.query("SELECT * FROM audit_logs WHERE (?='' OR action=?) AND (CAST(? AS uuid) IS NULL OR actor_id=?) AND (CAST(? AS uuid) IS NULL OR entity_id=?) ORDER BY created_at DESC,id LIMIT ? OFFSET ?",(r,n)->new Audit(r.getObject("id",UUID.class),r.getObject("actor_id",UUID.class),r.getString("action"),r.getObject("entity_id",UUID.class),r.getString("details"),r.getObject("created_at",OffsetDateTime.class)),action,action,actor,actor,entity,entity,size,BusinessService.offset(page,size));
+        return db.query("SELECT * FROM audit_logs WHERE (?='' OR action=?) AND (? IS NULL OR actor_id=?) AND (? IS NULL OR entity_id=?) ORDER BY created_at DESC,id LIMIT ? OFFSET ?",(r,n)->new Audit(r.getObject("id",UUID.class),r.getObject("actor_id",UUID.class),r.getString("action"),r.getObject("entity_id",UUID.class),r.getString("details"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"created_at")),action,action,actor,actor,entity,entity,size,BusinessService.offset(page,size));
     }
     @Transactional public int cleanup(UUID actor){
         administrator(actor);
-        int count=db.update("DELETE FROM sessions WHERE refresh_expires_at<=statement_timestamp()");
+        int count=db.update("DELETE FROM sessions WHERE refresh_expires_at<=UTC_TIMESTAMP(6)");
         audit(actor,"SESSION_CLEANUP",UUID.fromString("80000000-0000-4000-8000-000000000001"),"Expired sessions removed: "+count);return count;
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ) public Summary summary(){

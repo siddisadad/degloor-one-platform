@@ -26,9 +26,9 @@ public class PaymentService {
     public record PaymentView(PaymentSummary payment,List<Attempt> attempts,List<Transaction> transactions){}
     public record Event(UUID eventId,UUID attemptId,UUID providerReference,Outcome outcome,Long amountMinor,String currency){}
     private record Locked(UUID customer,String orderStatus,String method,String status,BigDecimal amount){}
-    private static final RowMapper<PaymentSummary> PAYMENT=(r,n)->new PaymentSummary(r.getObject("order_id",UUID.class),r.getString("method"),r.getString("status"),r.getBigDecimal("amount"),r.getObject("updated_at",OffsetDateTime.class));
-    private static final RowMapper<Attempt> ATTEMPT=(r,n)->new Attempt(r.getObject("id",UUID.class),r.getObject("order_id",UUID.class),r.getString("provider"),r.getLong("amount_minor"),r.getString("currency"),r.getString("status"),r.getObject("created_at",OffsetDateTime.class));
-    private static final RowMapper<Transaction> TX=(r,n)->new Transaction(r.getObject("event_id",UUID.class),r.getObject("attempt_id",UUID.class),r.getObject("provider_reference",UUID.class),r.getString("outcome"),r.getLong("amount_minor"),r.getString("currency"),r.getObject("received_at",OffsetDateTime.class));
+    private static final RowMapper<PaymentSummary> PAYMENT=(r,n)->new PaymentSummary(r.getObject("order_id",UUID.class),r.getString("method"),r.getString("status"),r.getBigDecimal("amount"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"updated_at"));
+    private static final RowMapper<Attempt> ATTEMPT=(r,n)->new Attempt(r.getObject("id",UUID.class),r.getObject("order_id",UUID.class),r.getString("provider"),r.getLong("amount_minor"),r.getString("currency"),r.getString("status"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"created_at"));
+    private static final RowMapper<Transaction> TX=(r,n)->new Transaction(r.getObject("event_id",UUID.class),r.getObject("attempt_id",UUID.class),r.getObject("provider_reference",UUID.class),r.getString("outcome"),r.getLong("amount_minor"),r.getString("currency"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"received_at"));
     private static ResponseStatusException missing(){return new ResponseStatusException(HttpStatus.NOT_FOUND,"Payment or order not found");}
     private static ResponseStatusException conflict(String msg){return new ResponseStatusException(HttpStatus.CONFLICT,msg);}
     private Locked lock(UUID order){if(db.query("SELECT id FROM orders WHERE id=? FOR UPDATE",(r,n)->r.getObject(1,UUID.class),order).isEmpty())throw missing();return db.query("SELECT o.customer_id,o.status AS order_status,p.method,p.status,p.amount FROM orders o JOIN payments p ON p.order_id=o.id WHERE o.id=?",
@@ -72,8 +72,7 @@ public class PaymentService {
         if(event.amountMinor()!=a.amountMinor()||locked.amount().movePointRight(2).longValueExact()!=a.amountMinor())throw conflict("Payment amount does not match order");
         if(!locked.method().equals("UPI_SANDBOX")||!locked.orderStatus().equals("PLACED")||!locked.status().equals("PENDING")||!a.status().equals("PENDING"))
             throw conflict("Payment attempt is not eligible for this event");
-        int written=db.update("INSERT INTO payment_transactions(event_id,attempt_id,provider_reference,outcome,amount_minor,currency,payload_hash) VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",event.eventId(),a.id(),event.providerReference(),event.outcome().name(),event.amountMinor(),event.currency(),hash);
-        if(written!=1)throw conflict("Event or provider reference already recorded");
+        try { db.update("INSERT INTO payment_transactions(event_id,attempt_id,provider_reference,outcome,amount_minor,currency,payload_hash) VALUES (?,?,?,?,?,?,?)",event.eventId(),a.id(),event.providerReference(),event.outcome().name(),event.amountMinor(),event.currency(),hash); } catch(org.springframework.dao.DuplicateKeyException e){throw conflict("Event or provider reference already recorded");}
         db.update("UPDATE payment_attempts SET status=?,updated_at=now() WHERE id=?",event.outcome().name(),a.id());
         db.update("UPDATE payments SET status=?,collected_at=CASE WHEN ?='SUCCESS' THEN now() ELSE NULL END,updated_at=now() WHERE order_id=?",event.outcome().name(),event.outcome().name(),a.orderId());
         notifications.emit(locked.customer(),"payment:"+event.eventId(),"PAYMENT_"+event.outcome(),"Sandbox payment update","Your local sandbox payment was "+event.outcome().name().toLowerCase(Locale.ROOT)+".","ORDER",a.orderId());

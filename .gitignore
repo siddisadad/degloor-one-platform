@@ -26,3 +26,9 @@ backups/
 *.p12
 *.mobileprovision
 key.properties
+
+!deployment/.env.production.example
+
+/backups/
+*.sql.sha256
+*.sql.partial.*

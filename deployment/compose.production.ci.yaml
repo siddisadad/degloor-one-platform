@@ -1,0 +1,5 @@
+# CI only. Overlay publishes the API strictly on runner loopback for synthetic smoke probes.
+# Never use with a production configuration or live database.
+services:
+  api:
+    ports: ["127.0.0.1:18090:8080"]

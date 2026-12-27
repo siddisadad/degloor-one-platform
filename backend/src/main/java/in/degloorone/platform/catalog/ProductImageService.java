@@ -31,7 +31,7 @@ public class ProductImageService {
         requireOwner(user,product);
         if(file.isEmpty()||file.getSize()>MAX_BYTES)throw invalid("Use a JPEG or PNG image of at most 2 MB");
         Image clean=normalize(file);
-        db.update("INSERT INTO product_images(product_id,media_type,content) VALUES (?,?,?) ON CONFLICT(product_id) DO UPDATE SET media_type=excluded.media_type,content=excluded.content,updated_at=now()",product,clean.mediaType(),clean.content());
+        db.update("INSERT INTO product_images(product_id,media_type,content) VALUES (?,?,?) ON DUPLICATE KEY UPDATE media_type=VALUES(media_type),content=VALUES(content),updated_at=now()",product,clean.mediaType(),clean.content());
     }
     @Transactional public void delete(UUID user,UUID product){
         requireOwner(user,product);db.update("DELETE FROM product_images WHERE product_id=?",product);

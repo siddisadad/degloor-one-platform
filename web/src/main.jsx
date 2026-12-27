@@ -27,14 +27,14 @@ function App(){
   },[profileOpen]);
   function updateSession(next){if(next)saveSession(next);else clearSession();setSession(next);}
   useEffect(()=>{const changed=event=>setSession(event.detail);window.addEventListener('degloor-session-changed',changed);return()=>window.removeEventListener('degloor-session-changed',changed);},[]);
-  useEffect(()=>{if(!session)return;let live=true;api('/users/me',{token:session.accessToken}).then(user=>{if(live)updateSession({...session,user});}).catch(error=>{if(live&&error.status===401)updateSession(null);});return()=>{live=false};},[]);
+  useEffect(()=>{if(!session)return;let live=true;api('/users/me',{token:session.accessToken}).then(user=>{const current=getStoredSession();if(live&&current?.user.id===user.id)updateSession({...current,user});}).catch(error=>{if(live&&error.status===401&&getStoredSession()?.accessToken===session.accessToken)updateSession(null);});return()=>{live=false};},[]);
   useEffect(()=>{api('/platform/notice').then(x=>setNotice(x.publicNotice)).catch(()=>{});},[page]);
   const admin=session?.user.roles.some(r=>['ADMIN','SUPER_ADMIN'].includes(r));
   useEffect(()=>{api('/cities').then(rows=>setCity(rows[0]||null)).catch(()=>{});},[]);
   useEffect(()=>{if(!city)return;const controller=new AbortController();setStatus('Loading local listings…');api('/search?'+query({q,category:category==='All'?'':category,cityId:city.id,type:category==='Jobs'?'job':undefined}),{signal:controller.signal}).then(data=>{setResult(data);setStatus(!data.businesses.length&&!data.products.length&&!data.services?.length&&!data.jobs?.length?'No published listings found. Try a different search.':'');}).catch(e=>{if(e.name!=='AbortError'){setResult({businesses:[],products:[]});setStatus('Unable to load local listings. Check the API connection and retry.');}});return()=>controller.abort();},[city,category,searchVersion]);
   useEffect(()=>{if(city)return;const id=setTimeout(()=>setStatus('Connecting to the local directory… If this persists, check the API.'),3000);return()=>clearTimeout(id);},[city]);
   async function openBusiness(b){setSelected(b);setCatalog([]);setCatalogError('');setPage('business');try{setCatalog(await api(`/businesses/${b.id}/products`));}catch(e){setCatalogError(e.message);}}
-  async function signout(){setProfileOpen(false);try{await api('/auth/logout',{method:'POST',token:session.accessToken});}catch{}finally{updateSession(null);setPage('discover');}}
+  async function signout(){const token=session.accessToken;setProfileOpen(false);updateSession(null);setPage('discover');try{await api('/auth/logout',{method:'POST',token});}catch{}}
   useEffect(()=>{if(!session){setUnread(0);return;}let live=true;const refresh=()=>api('/notifications?size=1',{token:session.accessToken}).then(x=>{if(live)setUnread(x.unreadCount)}).catch(()=>{});refresh();const timer=setInterval(refresh,30000);return()=>{live=false;clearInterval(timer)}},[session?.accessToken,page]);
   function nav(p){setProfileOpen(false);setPage(p);setSelected(null);setNewOrder(null);setServiceProvider(null);setSupportRef(null);setSelectedJob(null);setGrowthBusiness(null);if(p==='jobs')setJobNav(v=>v+1);}
   function openService(id){nav('services');setServiceProvider(id);}
@@ -55,7 +55,7 @@ function App(){
   {page==='jobs'&&<JobsHub key={jobNav} session={session} city={city} initialJob={selectedJob} onSignIn={()=>nav('signin')}/>}
   {page==='inbox'&&session&&<Inbox session={session} onChanged={setUnread}/>}
   {page==='support'&&session&&<SupportCenter session={session} initialRef={supportRef}/>}
-  {page==='profile'&&session&&<ProfilePanel session={session} onUser={user=>updateSession({...session,user})}/>}
+  {page==='profile'&&session&&<ProfilePanel session={session} onUser={user=>{const current=getStoredSession();if(current?.user.id===user.id)updateSession({...current,user});}}/>}
   {page==='portal'&&(session?<OwnerPortal session={session} onSupport={openSupport} onGrowth={openGrowth}/>:<div className="panel"><h1>Grow your local business</h1><p>Sign in to submit your business for verification and publish your catalogue after approval.</p><button className="primary" onClick={()=>nav('signin')}>Sign in to get started</button></div>)}
   {page==='admin'&&admin&&<AdminPortal session={session}/>}
   {page==='operations'&&admin&&<AdminOperations session={session}/>}

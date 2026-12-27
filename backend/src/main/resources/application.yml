@@ -2,9 +2,12 @@ spring:
   application:
     name: degloor-one
   datasource:
-    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/degloorone?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
-    username: ${SPRING_DATASOURCE_USERNAME:root}
+    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/degloorone?useSSL=false&allowPublicKeyRetrieval=true&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true}
+    username: ${SPRING_DATASOURCE_USERNAME:degloorone}
     password: ${SPRING_DATASOURCE_PASSWORD}
+    hikari:
+      transaction-isolation: TRANSACTION_READ_COMMITTED
+      connection-init-sql: "SET time_zone = '+00:00'"
   servlet:
     multipart:
       max-file-size: 2MB
@@ -12,7 +15,7 @@ spring:
   flyway:
     enabled: true
     placeholders:
-      demo-data-enabled: ${APP_DEMO_DATA_ENABLED:true}
+      demo-data-enabled: ${APP_DEMO_DATA_ENABLED:false}
 server:
   forward-headers-strategy: none
   error:

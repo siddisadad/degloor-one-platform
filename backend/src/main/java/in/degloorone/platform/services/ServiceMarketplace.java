@@ -39,8 +39,8 @@ public class ServiceMarketplace {
     private static final String PUBLIC_SQL="SELECT p.*,ct.name AS city_name,"+CATEGORY_JSON+" AND c.active) AS category_data,COALESCE(r.average,0) AS average_rating,COALESCE(r.review_count,0) AS review_count FROM service_providers p JOIN cities ct ON ct.id=p.city_id JOIN users u ON u.id=p.user_id LEFT JOIN (SELECT provider_id,ROUND(AVG(rating),1) AS average,COUNT(*) AS review_count FROM reviews WHERE status='PUBLISHED' GROUP BY provider_id) r ON r.provider_id=p.id ";
     private static final String PROFILE_SQL="SELECT p.*,ct.name AS city_name,"+CATEGORY_JSON+") AS category_data FROM service_providers p JOIN cities ct ON ct.id=p.city_id ";
     private static final String PUBLIC_FILTER="p.status='APPROVED' AND (u.active OR p.is_demo) AND EXISTS(SELECT 1 FROM service_provider_categories pc JOIN service_categories c ON c.id=pc.category_id WHERE pc.provider_id=p.id AND c.active)";
-    private static final String SUMMARY_SQL="SELECT r.*,r.address_snapshot->>'area' AS area FROM service_requests r ";
-    private static final RowMapper<RequestSummary> SUMMARY=(r,n)->new RequestSummary(r.getObject("id",UUID.class),r.getObject("provider_id",UUID.class),r.getString("provider_name"),r.getString("category_name"),r.getString("customer_name"),r.getString("area"),r.getObject("scheduled_start",OffsetDateTime.class),r.getObject("scheduled_end",OffsetDateTime.class),r.getString("status"),r.getObject("created_at",OffsetDateTime.class));
+    private static final String SUMMARY_SQL="SELECT r.*,r.address_snapshot->>'$.area' AS area FROM service_requests r ";
+    private static final RowMapper<RequestSummary> SUMMARY=(r,n)->new RequestSummary(r.getObject("id",UUID.class),r.getObject("provider_id",UUID.class),r.getString("provider_name"),r.getString("category_name"),r.getString("customer_name"),r.getString("area"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"scheduled_start"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"scheduled_end"),r.getString("status"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"created_at"));
     private static ResponseStatusException missing(){return new ResponseStatusException(HttpStatus.NOT_FOUND,"Service provider or request not found");}
     private static ResponseStatusException bad(String msg){return new ResponseStatusException(HttpStatus.BAD_REQUEST,msg);}
     private static ResponseStatusException conflict(String msg){return new ResponseStatusException(HttpStatus.CONFLICT,msg);}
@@ -77,9 +77,15 @@ public class ServiceMarketplace {
         for(UUID cid:body.categoryIds().stream().sorted().toList()){
             if(db.query("SELECT id FROM service_categories WHERE id=? AND active FOR SHARE",(r,n)->r.getObject(1,UUID.class),cid).isEmpty())throw bad("Choose active service categories");
         }
-        int changed=db.update("INSERT INTO service_providers(id,user_id,city_id,name,area,phone,description,status) VALUES (?,?,?,?,?,?,?,'PENDING') ON CONFLICT(user_id) DO UPDATE SET city_id=excluded.city_id,name=excluded.name,area=excluded.area,phone=excluded.phone,description=excluded.description,status='PENDING',available=false,review_note=NULL,updated_at=now() WHERE service_providers.status IN ('PENDING','REJECTED')",
-            UUID.randomUUID(),user,body.cityId(),body.name().strip(),body.area().strip(),body.phone(),body.description().strip());
-        if(changed==0)throw conflict("Approved profile requires administrative review before identity changes");
+        var existing=db.queryForList("SELECT status FROM service_providers WHERE user_id=? FOR UPDATE",String.class,user);
+        if(existing.isEmpty()){
+            db.update("INSERT INTO service_providers(id,user_id,city_id,name,area,phone,description,status) VALUES (?,?,?,?,?,?,?,'PENDING')",
+                UUID.randomUUID(),user,body.cityId(),body.name().strip(),body.area().strip(),body.phone(),body.description().strip());
+        }else{
+            if(!Set.of("PENDING","REJECTED").contains(existing.getFirst()))throw conflict("Approved profile requires administrative review before identity changes");
+            db.update("UPDATE service_providers SET city_id=?,name=?,area=?,phone=?,description=?,status='PENDING',available=false,review_note=NULL,updated_at=now() WHERE user_id=?",
+                body.cityId(),body.name().strip(),body.area().strip(),body.phone(),body.description().strip(),user);
+        }
         UUID id=db.queryForObject("SELECT id FROM service_providers WHERE user_id=?",UUID.class,user);
         db.update("DELETE FROM service_provider_categories WHERE provider_id=?",id);
         for(UUID category:body.categoryIds())db.update("INSERT INTO service_provider_categories(provider_id,category_id) VALUES (?,?)",id,category);
@@ -98,7 +104,7 @@ public class ServiceMarketplace {
         if(body.decision()==Decision.REJECTED&&(body.note()==null||body.note().isBlank()))throw bad("Rejection note required");
         lockUser(p.userId());
         if(db.update("UPDATE service_providers SET status=?,available=false,review_note=?,updated_at=now() WHERE id=? AND status='PENDING'",body.decision().name(),body.note(),id)!=1)throw conflict("Profile is not pending review");
-        if(body.decision()==Decision.APPROVED)db.update("INSERT INTO user_roles(user_id,role_name) VALUES (?,'SERVICE_PROVIDER') ON CONFLICT DO NOTHING",p.userId());
+        if(body.decision()==Decision.APPROVED)db.update("INSERT INTO user_roles(user_id,role_name) VALUES (?,'SERVICE_PROVIDER') ON DUPLICATE KEY UPDATE user_id=user_id",p.userId());
         audit(actor,"SERVICE_PROVIDER_VERIFICATION",id,body.decision().name());
         notifications.emit(p.userId(),"service-verification:"+UUID.randomUUID(),"SERVICE_VERIFICATION","Service profile reviewed","Your service provider application was "+body.decision().name().toLowerCase(Locale.ROOT)+".","SERVICE_PROVIDER",id);
         return profileById(id);
@@ -119,10 +125,10 @@ public class ServiceMarketplace {
           (r,n)->new Object[]{r.getObject("user_id",UUID.class),r.getString("name"),r.getObject("city_id",UUID.class),r.getString("category_name")},body.providerId(),body.categoryId()).stream().findFirst().orElseThrow(()->conflict("Service provider/category is not available"));
         UUID providerUser=(UUID)p[0];
         if(customer.equals(providerUser))throw conflict("You cannot book your own service");
-        var addresses=db.query("SELECT jsonb_build_object('recipientName',recipient_name,'phone',phone,'line1',line1,'line2',line2,'area',area,'postalCode',postal_code,'cityId',city_id)::text FROM addresses WHERE id=? AND user_id=? AND city_id=?",(r,n)->r.getString(1),body.addressId(),customer,p[2]);
+        var addresses=db.query("SELECT JSON_OBJECT('recipientName',recipient_name,'phone',phone,'line1',line1,'line2',line2,'area',area,'postalCode',postal_code,'cityId',city_id) FROM addresses WHERE id=? AND user_id=? AND city_id=?",(r,n)->r.getString(1),body.addressId(),customer,p[2]);
         if(addresses.isEmpty())throw bad("Select your own address in the provider city");
         UUID id=UUID.randomUUID();String customerName=db.queryForObject("SELECT display_name FROM users WHERE id=?",String.class,customer);
-        db.update("INSERT INTO service_requests(id,customer_id,provider_id,category_id,category_name,provider_name,customer_name,address_snapshot,details,scheduled_start,scheduled_end,status,idempotency_key,request_fingerprint) VALUES (?,?,?,?,?,?,?,CAST(? AS jsonb),?,?,?,'REQUESTED',?,?)",
+        db.update("INSERT INTO service_requests(id,customer_id,provider_id,category_id,category_name,provider_name,customer_name,address_snapshot,details,scheduled_start,scheduled_end,status,idempotency_key,request_fingerprint) VALUES (?,?,?,?,?,?,?,CAST(? AS JSON),?,?,?,'REQUESTED',?,?)",
             id,customer,body.providerId(),body.categoryId(),p[3],p[1],customerName,addresses.getFirst(),details,body.scheduledStart(),body.scheduledStart().plusMinutes(body.durationMinutes()),body.idempotencyKey(),fingerprint);
         history(id,customer,Status.REQUESTED);notice(id,customer,providerUser,Status.REQUESTED);return view(id,true);
     }
@@ -134,7 +140,7 @@ public class ServiceMarketplace {
     }
     private Locked read(UUID id,boolean lock){
         return db.query("SELECT r.customer_id,r.provider_id,p.user_id,p.status AS provider_status,r.status,r.scheduled_start,r.scheduled_end FROM service_requests r JOIN service_providers p ON p.id=r.provider_id WHERE r.id=?"+(lock?" FOR UPDATE OF r":""),
-            (r,n)->new Locked(r.getObject(1,UUID.class),r.getObject(2,UUID.class),r.getObject(3,UUID.class),r.getString(4),Status.valueOf(r.getString(5)),r.getObject(6,OffsetDateTime.class),r.getObject(7,OffsetDateTime.class)),id).stream().findFirst().orElseThrow(ServiceMarketplace::missing);
+            (r,n)->new Locked(r.getObject(1,UUID.class),r.getObject(2,UUID.class),r.getObject(3,UUID.class),r.getString(4),Status.valueOf(r.getString(5)),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,6),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,7)),id).stream().findFirst().orElseThrow(ServiceMarketplace::missing);
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ) public RequestDetail detail(UUID user,UUID id){
         Locked r=read(id,false);boolean customer=r.customer().equals(user);
@@ -167,8 +173,8 @@ public class ServiceMarketplace {
     private RequestDetail view(UUID id,boolean address){
         RequestSummary summary=db.query(SUMMARY_SQL+"WHERE r.id=?",SUMMARY,id).stream().findFirst().orElseThrow(ServiceMarketplace::missing);
         String details=db.queryForObject("SELECT details FROM service_requests WHERE id=?",String.class,id);JsonNode value=null;
-        if(address)try{value=json.readTree(db.queryForObject("SELECT address_snapshot::text FROM service_requests WHERE id=?",String.class,id));}catch(Exception e){throw new IllegalStateException("Invalid saved address",e);}
-        return new RequestDetail(summary,details,value,db.query("SELECT status,created_at FROM service_request_history WHERE request_id=? ORDER BY created_at,id",(r,n)->new History(r.getString(1),r.getObject(2,OffsetDateTime.class)),id));
+        if(address)try{value=json.readTree(db.queryForObject("SELECT address_snapshot FROM service_requests WHERE id=?",String.class,id));}catch(Exception e){throw new IllegalStateException("Invalid saved address",e);}
+        return new RequestDetail(summary,details,value,db.query("SELECT status,created_at FROM service_request_history WHERE request_id=? ORDER BY created_at,id",(r,n)->new History(r.getString(1),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,2)),id));
     }
     private void history(UUID id,UUID actor,Status status){db.update("INSERT INTO service_request_history(id,request_id,actor_id,status) VALUES (?,?,?,?)",UUID.randomUUID(),id,actor,status.name());}
     private void notice(UUID id,UUID customer,UUID provider,Status status){

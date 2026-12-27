@@ -29,7 +29,7 @@ public class DeliveryService {
     private static final String PARTNER_SQL="SELECT d.*,u.display_name,c.name AS city_name FROM delivery_partners d JOIN users u ON u.id=d.user_id JOIN cities c ON c.id=d.city_id ";
     private static final RowMapper<Partner> PARTNER=(r,n)->new Partner(r.getObject("user_id",UUID.class),r.getString("display_name"),r.getObject("city_id",UUID.class),r.getString("city_name"),r.getString("phone"),r.getString("vehicle"),r.getString("status"),r.getBoolean("available"),r.getString("review_note"));
     private static final String SUMMARY_SQL="SELECT d.*,o.business_name,o.status AS order_status,o.total,p.method AS payment_method,p.status AS payment_status,u.display_name AS partner_name FROM deliveries d JOIN orders o ON o.id=d.order_id JOIN payments p ON p.order_id=o.id LEFT JOIN users u ON u.id=d.partner_id ";
-    private static final RowMapper<Summary> SUMMARY=(r,n)->new Summary(r.getObject("id",UUID.class),r.getObject("order_id",UUID.class),r.getString("business_name"),r.getString("zone_name"),r.getString("status"),r.getObject("partner_id",UUID.class),r.getString("partner_name"),r.getString("order_status"),r.getString("payment_method"),r.getString("payment_status"),r.getBigDecimal("total"),r.getObject("created_at",OffsetDateTime.class));
+    private static final RowMapper<Summary> SUMMARY=(r,n)->new Summary(r.getObject("id",UUID.class),r.getObject("order_id",UUID.class),r.getString("business_name"),r.getString("zone_name"),r.getString("status"),r.getObject("partner_id",UUID.class),r.getString("partner_name"),r.getString("order_status"),r.getString("payment_method"),r.getString("payment_status"),r.getBigDecimal("total"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"created_at"));
     private static ResponseStatusException missing(){return new ResponseStatusException(HttpStatus.NOT_FOUND,"Delivery or partner not found");}
     private static ResponseStatusException conflict(String msg){return new ResponseStatusException(HttpStatus.CONFLICT,msg);}
     private static ResponseStatusException denied(){return new ResponseStatusException(HttpStatus.FORBIDDEN,"Approved delivery partner required");}
@@ -38,15 +38,20 @@ public class DeliveryService {
     @Transactional public Partner submit(UUID user,PartnerInput input){
         db.queryForObject("SELECT id FROM users WHERE id=? AND active FOR UPDATE",UUID.class,user);
         if(!Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM cities WHERE id=?)",Boolean.class,input.cityId())))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Unknown city");
-        int changed=db.update("INSERT INTO delivery_partners(user_id,city_id,phone,vehicle,status) VALUES (?,?,?,?,'PENDING') ON CONFLICT(user_id) DO UPDATE SET city_id=excluded.city_id,phone=excluded.phone,vehicle=excluded.vehicle,status='PENDING',available=false,review_note=NULL,updated_at=now() WHERE delivery_partners.status IN ('PENDING','REJECTED')",user,input.cityId(),input.phone(),input.vehicle().strip());
-        if(changed==0)throw conflict("Approved profile requires an administrative review to change");return profile(user);
+        var existing=db.queryForList("SELECT status FROM delivery_partners WHERE user_id=? FOR UPDATE",String.class,user);
+        if(existing.isEmpty())db.update("INSERT INTO delivery_partners(user_id,city_id,phone,vehicle,status) VALUES (?,?,?,?,'PENDING')",user,input.cityId(),input.phone(),input.vehicle().strip());
+        else{
+            if(!Set.of("PENDING","REJECTED").contains(existing.getFirst()))throw conflict("Approved profile requires an administrative review to change");
+            db.update("UPDATE delivery_partners SET city_id=?,phone=?,vehicle=?,status='PENDING',available=false,review_note=NULL,updated_at=now() WHERE user_id=?",input.cityId(),input.phone(),input.vehicle().strip(),user);
+        }
+        return profile(user);
     }
     @Transactional public Partner review(UUID actor,UUID id,Review body){
         if(actor.equals(id))throw conflict("Administrator cannot verify their own profile");
         if(db.query("SELECT id FROM users WHERE id=? AND active FOR UPDATE",(r,n)->r.getObject(1,UUID.class),id).isEmpty())throw missing();
         if(body.decision()==ReviewDecision.REJECTED&&(body.note()==null||body.note().isBlank()))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Rejection requires a note");
         if(db.update("UPDATE delivery_partners SET status=?,available=false,review_note=?,updated_at=now() WHERE user_id=? AND status='PENDING'",body.decision().name(),body.note(),id)!=1)throw conflict("Profile is not pending review");
-        if(body.decision()==ReviewDecision.APPROVED)db.update("INSERT INTO user_roles(user_id,role_name) VALUES (?,'DELIVERY_PARTNER') ON CONFLICT DO NOTHING",id);
+        if(body.decision()==ReviewDecision.APPROVED)db.update("INSERT INTO user_roles(user_id,role_name) VALUES (?,'DELIVERY_PARTNER') ON DUPLICATE KEY UPDATE user_id=user_id",id);
         audit(actor,"DELIVERY_PARTNER_VERIFICATION",id,body.decision().name());notifications.emit(id,"delivery-verification:"+UUID.randomUUID(),"DELIVERY_VERIFICATION","Delivery profile reviewed","Your delivery partner application was reviewed.","DELIVERY_PARTNER",id);return profile(id);
     }
     @Transactional public Partner available(UUID user,boolean available){
@@ -115,11 +120,11 @@ public class DeliveryService {
         Summary summary=db.query(SUMMARY_SQL+"WHERE d.id=?",SUMMARY,id).stream().findFirst().orElseThrow(DeliveryService::missing);
         JsonNode snapshot=null;String pickup=null;
         if(address){
-            try{String raw=db.queryForObject("SELECT address_snapshot::text FROM orders WHERE id=?",String.class,summary.orderId());if(raw!=null)snapshot=json.readTree(raw);}
+            try{String raw=db.queryForObject("SELECT address_snapshot FROM orders WHERE id=?",String.class,summary.orderId());if(raw!=null)snapshot=json.readTree(raw);}
             catch(Exception e){throw new IllegalStateException("Invalid delivery snapshot",e);}
             pickup=db.queryForObject("SELECT b.address FROM businesses b JOIN orders o ON o.business_id=b.id WHERE o.id=?",String.class,summary.orderId());
         }
-        return new Detail(summary,snapshot,pickup,db.query("SELECT event,created_at FROM delivery_status_history WHERE delivery_id=? ORDER BY created_at,id",(r,n)->new History(r.getString(1),r.getObject(2,OffsetDateTime.class)),id));
+        return new Detail(summary,snapshot,pickup,db.query("SELECT event,created_at FROM delivery_status_history WHERE delivery_id=? ORDER BY created_at,id",(r,n)->new History(r.getString(1),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,2)),id));
     }
     private void history(UUID id,UUID actor,String event,UUID partner){UUID key=UUID.randomUUID();db.update("INSERT INTO delivery_status_history(id,delivery_id,actor_id,event,partner_id) VALUES (?,?,?,?,?)",key,id,actor,event,partner);notifications.delivery(id,key,event,partner);}
 }

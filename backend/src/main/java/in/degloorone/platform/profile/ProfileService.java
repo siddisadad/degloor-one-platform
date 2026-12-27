@@ -57,7 +57,7 @@ public class ProfileService {
     @Transactional public void delete(UUID user, UUID id) {
         lockUser(user); Address existing = owned(user,id);
         db.update("DELETE FROM addresses WHERE id=? AND user_id=?",id,user);
-        if (existing.isDefault()) db.update("UPDATE addresses SET is_default=true,updated_at=now() WHERE id=(SELECT id FROM addresses WHERE user_id=? ORDER BY created_at,id LIMIT 1)",user);
+        if (existing.isDefault()) db.update("UPDATE addresses SET is_default=true,updated_at=now() WHERE user_id=? ORDER BY created_at,id LIMIT 1",user);
     }
     private void lockUser(UUID user) {
         db.queryForObject("SELECT id FROM users WHERE id=? AND active FOR UPDATE",UUID.class,user);

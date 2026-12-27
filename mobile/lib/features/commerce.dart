@@ -120,13 +120,16 @@ class BusinessPage extends StatelessWidget {
           text(b, 'name'),
           '${text(b, 'category')} · ${text(b, 'area')}',
         ),
-        const Row(
-          children: [
-            Icon(Icons.verified, color: brandGreen),
-            SizedBox(width: 6),
-            Text('Platform-approved business'),
-          ],
-        ),
+        if (b['isDemo'] == true)
+          const Text('Demo listing — not a real business')
+        else
+          const Row(
+            children: [
+              Icon(Icons.verified, color: brandGreen),
+              SizedBox(width: 6),
+              Text('Platform-approved business'),
+            ],
+          ),
         Text(text(b, 'description')),
         Text(text(b, 'address')),
         if (text(b, 'openingHours').isNotEmpty)

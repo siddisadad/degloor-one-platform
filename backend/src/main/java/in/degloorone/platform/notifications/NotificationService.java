@@ -18,11 +18,11 @@ public class NotificationService {
     public record Item(UUID id,String eventType,String title,String message,String entityType,UUID entityId,OffsetDateTime createdAt,OffsetDateTime readAt){}
     public record Inbox(List<Item> items,long unreadCount){}
     public record Preference(boolean inAppEnabled){}
-    private static final RowMapper<Item> ROW=(r,n)->new Item(r.getObject("id",UUID.class),r.getString("event_type"),r.getString("title"),r.getString("message"),r.getString("entity_type"),r.getObject("entity_id",UUID.class),r.getObject("created_at",OffsetDateTime.class),r.getObject("read_at",OffsetDateTime.class));
+    private static final RowMapper<Item> ROW=(r,n)->new Item(r.getObject("id",UUID.class),r.getString("event_type"),r.getString("title"),r.getString("message"),r.getString("entity_type"),r.getObject("entity_id",UUID.class),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"created_at"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"read_at"));
     // Called inside the caller's transaction. Static event text only; no user-entered private content.
     public void emit(UUID recipient,String eventKey,String type,String title,String message,String entityType,UUID entityId){
         if(recipient==null)return;
-        db.update("INSERT INTO notifications(id,user_id,event_key,event_type,title,message,entity_type,entity_id) SELECT ?,?,?,?,?,?,?,? WHERE COALESCE((SELECT in_app_enabled FROM notification_preferences WHERE user_id=?),true) ON CONFLICT(user_id,event_key) DO NOTHING",
+        db.update("INSERT INTO notifications(id,user_id,event_key,event_type,title,message,entity_type,entity_id) SELECT ?,?,?,?,?,?,?,? WHERE COALESCE((SELECT in_app_enabled FROM notification_preferences WHERE user_id=?),true) ON DUPLICATE KEY UPDATE notifications.event_key=notifications.event_key",
             UUID.randomUUID(),recipient,eventKey,type,title,message,entityType,entityId,recipient);
     }
     public void order(UUID order,String status){
@@ -50,6 +50,6 @@ public class NotificationService {
     @Transactional public void readAll(UUID user){db.update("UPDATE notifications SET read_at=now() WHERE user_id=? AND read_at IS NULL",user);}
     public Preference preference(UUID user){return new Preference(db.queryForObject("SELECT COALESCE((SELECT in_app_enabled FROM notification_preferences WHERE user_id=?),true)",Boolean.class,user));}
     @Transactional public Preference preference(UUID user,boolean enabled){
-        db.update("INSERT INTO notification_preferences(user_id,in_app_enabled) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET in_app_enabled=excluded.in_app_enabled",user,enabled);return preference(user);
+        db.update("INSERT INTO notification_preferences(user_id,in_app_enabled) VALUES (?,?) ON DUPLICATE KEY UPDATE in_app_enabled=VALUES(in_app_enabled)",user,enabled);return preference(user);
     }
 }

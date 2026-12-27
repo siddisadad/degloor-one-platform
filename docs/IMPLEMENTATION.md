@@ -1,5 +1,7 @@
 # Implementation increment 0.8.0
 
+> **Historical PostgreSQL baseline:** for the current MySQL 8.4 runtime, upgrade, deployment and recovery instructions, see [MySQL release readiness](MYSQL_RELEASE_READINESS.md). PostgreSQL validation results remain historical, not current MySQL release evidence.
+
 ## Source traceability
 
 | Scope | Source requirements | Implementation status |
