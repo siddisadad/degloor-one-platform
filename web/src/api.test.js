@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {api,getStoredSession,query,saveSession} from './api.js';
+import test from 'node:test';import assert from 'node:assert/strict';import {api,clearSession,getStoredSession,query,saveSession} from './api.js';
 import {validateAuthForm} from './authValidation.js';
 test('query preserves zero and escapes values',()=>assert.equal(query({q:'a & b',size:0,category:'',city:null}),'q=a+%26+b&size=0'));
 test('validates sign-in without imposing registration password rules',()=>{
@@ -72,5 +72,34 @@ test('clears a session when its refresh token is rejected',async()=>{
     globalThis.fetch=originalFetch;
     if(descriptor)Object.defineProperty(globalThis,'sessionStorage',descriptor);
     else delete globalThis.sessionStorage;
+  }
+});
+
+test('late refresh cannot restore a signed-out session or replace a different user',async()=>{
+  const descriptor=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage');
+  const values=new Map(),originalFetch=globalThis.fetch;
+  Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)}});
+  try{
+    for(const scenario of ['logout','switch','rejected']){
+      const old={accessToken:'old',refreshToken:'old-refresh',user:{id:'old-user'}};
+      const next={accessToken:'next',refreshToken:'next-refresh',user:{id:'next-user'}};
+      saveSession(old);
+      let finish,started;
+      const begin=new Promise(resolve=>{started=resolve;});
+      const pending=new Promise(resolve=>{finish=resolve;});
+      globalThis.fetch=async(url)=>{
+        if(url.endsWith('/auth/refresh')){started();return pending;}
+        return Response.json({message:'Expired'},{status:401});
+      };
+      const call=api('/users/me',{token:'old'});
+      await begin;
+      if(scenario==='logout')clearSession();else saveSession(next);
+      finish(scenario==='rejected'?Response.json({message:'Revoked'},{status:401}):Response.json({accessToken:'late',refreshToken:'late-refresh',user:old.user}));
+      await assert.rejects(call,{status:401});
+      assert.deepEqual(getStoredSession(),scenario==='logout'?null:next);
+    }
+  }finally{
+    clearSession();globalThis.fetch=originalFetch;
+    if(descriptor)Object.defineProperty(globalThis,'sessionStorage',descriptor);else delete globalThis.sessionStorage;
   }
 });

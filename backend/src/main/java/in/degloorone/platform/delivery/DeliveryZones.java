@@ -28,7 +28,7 @@ public class DeliveryZones {
     }
     @Transactional public Zone save(UUID actor,UUID city,String pin,DeliveryController.ZoneInput body){
         if(!pin.matches("[1-9][0-9]{5}")||!Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM cities WHERE id=?)",Boolean.class,city)))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid city or PIN code");
-        db.update("INSERT INTO delivery_zones(id,city_id,postal_code,name,fee,active) VALUES (?,?,?,?,?,?) ON CONFLICT(city_id,postal_code) DO UPDATE SET name=excluded.name,fee=excluded.fee,active=excluded.active,updated_at=now()",UUID.randomUUID(),city,pin,body.name().strip(),body.fee(),body.active());
+        db.update("INSERT INTO delivery_zones(id,city_id,postal_code,name,fee,active) VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE name=VALUES(name),fee=VALUES(fee),active=VALUES(active),updated_at=now()",UUID.randomUUID(),city,pin,body.name().strip(),body.fee(),body.active());
         Zone zone=db.queryForObject(SELECT+"WHERE z.city_id=? AND z.postal_code=?",ROW,city,pin);
         db.update("INSERT INTO audit_logs(id,actor_id,action,entity_id,details) VALUES (?,?,?,?,?)",UUID.randomUUID(),actor,"DELIVERY_ZONE_SAVE",zone.id(),"PIN "+pin+" fee "+zone.fee()+" active "+zone.active());return zone;
     }

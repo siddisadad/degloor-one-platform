@@ -1,5 +1,7 @@
 # DEGLOOR ONE — Operations and recovery runbook (0.8.0)
 
+> **Historical PostgreSQL baseline:** for the current MySQL 8.4 runtime, upgrade, deployment and recovery instructions, see [MySQL release readiness](MYSQL_RELEASE_READINESS.md). PostgreSQL validation results remain historical, not current MySQL release evidence.
+
 Development foundation for authorized local operators. Do not use real customer data in a development stack. This runbook is not an approved production disaster recovery plan.
 
 ## Administrator provisioning and incident response

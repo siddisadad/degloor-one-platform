@@ -12,8 +12,24 @@ concurrency:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-password
+          MYSQL_DATABASE: degloorone
+          MYSQL_USER: degloorone
+          MYSQL_PASSWORD: ci-only-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
     env:
-      SPRING_DATASOURCE_URL: jdbc:mysql://127.0.0.1:3306/degloorone?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      APP_DEMO_DATA_ENABLED: 'false'
+      SPRING_DATASOURCE_URL: jdbc:mysql://127.0.0.1:3306/degloorone?useSSL=false&allowPublicKeyRetrieval=true&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true
       SPRING_DATASOURCE_USERNAME: degloorone
       SPRING_DATASOURCE_PASSWORD: ci-only-password
       APP_ADMIN_EMAIL: admin@example.invalid
@@ -28,14 +44,6 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - name: Start MySQL
-        run: |
-          sudo systemctl start mysql.service
-          sudo mysql --protocol=socket -uroot <<'SQL'
-          CREATE DATABASE degloorone;
-          CREATE USER 'degloorone'@'127.0.0.1' IDENTIFIED BY 'ci-only-password';
-          GRANT ALL PRIVILEGES ON degloorone.* TO 'degloorone'@'127.0.0.1';
-          SQL
       - run: mvn -B -f backend/pom.xml verify
       - uses: subosito/flutter-action@v2
         with:

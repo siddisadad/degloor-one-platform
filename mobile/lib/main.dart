@@ -647,11 +647,13 @@ class _DiscoveryState extends State<Discovery> {
                     subtitle: Text(
                       '${text(b, 'category')} · ${text(b, 'area')}',
                     ),
-                    trailing: const Icon(
-                      Icons.verified_outlined,
-                      color: brandGreen,
-                      semanticLabel: 'Platform approved',
-                    ),
+                    trailing: b['isDemo'] == true
+                        ? const Text('Demo')
+                        : const Icon(
+                            Icons.verified_outlined,
+                            color: brandGreen,
+                            semanticLabel: 'Platform approved',
+                          ),
                     onTap: () => openPage(
                       context,
                       BusinessPage(api: api, id: text(b, 'id')),

@@ -26,10 +26,10 @@ public class ReviewService {
     public record ModerationAction(String decision,String note,OffsetDateTime createdAt){}
     public record ModerationDetail(ModerationRow review,List<ReportView> reports,List<ModerationAction> history){}
     private record Source(UUID customer,UUID target,UUID targetOwner,String status){}
-    private static final RowMapper<OwnReview> OWN=(r,n)->new OwnReview(r.getObject("id",UUID.class),r.getObject("order_id",UUID.class),r.getObject("service_request_id",UUID.class),r.getInt("rating"),r.getString("comment"),r.getString("status"),r.getObject("created_at",OffsetDateTime.class));
-    private static final RowMapper<ReportView> REPORT=(r,n)->new ReportView(r.getObject("id",UUID.class),r.getString("reason"),r.getObject("created_at",OffsetDateTime.class),r.getObject("resolved_at",OffsetDateTime.class));
+    private static final RowMapper<OwnReview> OWN=(r,n)->new OwnReview(r.getObject("id",UUID.class),r.getObject("order_id",UUID.class),r.getObject("service_request_id",UUID.class),r.getInt("rating"),r.getString("comment"),r.getString("status"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"created_at"));
+    private static final RowMapper<ReportView> REPORT=(r,n)->new ReportView(r.getObject("id",UUID.class),r.getString("reason"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"created_at"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"resolved_at"));
     private static final String MOD_SQL="SELECT r.*,COALESCE(b.name,p.name) AS target_name,(SELECT count(*) FROM review_reports rr WHERE rr.review_id=r.id AND rr.resolved_at IS NULL) AS open_reports FROM reviews r LEFT JOIN businesses b ON b.id=r.business_id LEFT JOIN service_providers p ON p.id=r.provider_id ";
-    private static final RowMapper<ModerationRow> MOD=(r,n)->new ModerationRow(r.getObject("id",UUID.class),r.getString("target_name"),r.getInt("rating"),r.getString("comment"),r.getString("status"),r.getLong("open_reports"),r.getObject("created_at",OffsetDateTime.class));
+    private static final RowMapper<ModerationRow> MOD=(r,n)->new ModerationRow(r.getObject("id",UUID.class),r.getString("target_name"),r.getInt("rating"),r.getString("comment"),r.getString("status"),r.getLong("open_reports"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"created_at"));
     private static ResponseStatusException missing(){return new ResponseStatusException(HttpStatus.NOT_FOUND,"Review or eligible request not found");}
     private static ResponseStatusException conflict(String message){return new ResponseStatusException(HttpStatus.CONFLICT,message);}
     private static void one(UUID order,UUID service){if((order==null)==(service==null))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Select exactly one completed order or service");}
@@ -57,7 +57,7 @@ public class ReviewService {
         String check=provider?"SELECT EXISTS(SELECT 1 FROM service_providers p JOIN users u ON u.id=p.user_id WHERE p.id=? AND p.status='APPROVED' AND u.active AND EXISTS(SELECT 1 FROM service_provider_categories pc JOIN service_categories c ON c.id=pc.category_id WHERE pc.provider_id=p.id AND c.active))":"SELECT EXISTS(SELECT 1 FROM businesses WHERE id=? AND status='APPROVED')";
         if(!Boolean.TRUE.equals(db.queryForObject(check,Boolean.class,id)))throw missing();
         String where=" WHERE "+(provider?"provider_id":"business_id")+"=? AND status='PUBLISHED'";
-        return db.queryForObject("SELECT COALESCE(round(avg(rating),1),0) AS avg,count(*) FROM reviews"+where,(r,n)->new PublicReviews(r.getBigDecimal(1),r.getLong(2),db.query("SELECT id,rating,comment,created_at FROM reviews"+where+" ORDER BY created_at DESC,id LIMIT ? OFFSET ?",(row,i)->new PublicReview(row.getObject(1,UUID.class),row.getInt(2),row.getString(3),row.getObject(4,OffsetDateTime.class)),id,size,BusinessService.offset(page,size))),id);
+        return db.queryForObject("SELECT COALESCE(round(avg(rating),1),0) AS avg,count(*) FROM reviews"+where,(r,n)->new PublicReviews(r.getBigDecimal(1),r.getLong(2),db.query("SELECT id,rating,comment,created_at FROM reviews"+where+" ORDER BY created_at DESC,id LIMIT ? OFFSET ?",(row,i)->new PublicReview(row.getObject(1,UUID.class),row.getInt(2),row.getString(3),in.degloorone.platform.config.MysqlJdbcConfig.utc(row,4)),id,size,BusinessService.offset(page,size))),id);
     }
     @Transactional public ReportView report(UUID user,UUID id,Report body){
         var row=db.query("SELECT customer_id,status FROM reviews WHERE id=? FOR UPDATE",(r,n)->Map.entry(r.getObject(1,UUID.class),r.getString(2)),id).stream().findFirst().orElseThrow(ReviewService::missing);
@@ -78,7 +78,7 @@ public class ReviewService {
     public ModerationDetail modDetail(UUID id){
         ModerationRow review=db.query(MOD_SQL+"WHERE r.id=?",MOD,id).stream().findFirst().orElseThrow(ReviewService::missing);
         return new ModerationDetail(review,db.query("SELECT * FROM review_reports WHERE review_id=? ORDER BY created_at,id",REPORT,id),
-            db.query("SELECT decision,note,created_at FROM review_moderation WHERE review_id=? ORDER BY created_at,id",(r,n)->new ModerationAction(r.getString(1),r.getString(2),r.getObject(3,OffsetDateTime.class)),id));
+            db.query("SELECT decision,note,created_at FROM review_moderation WHERE review_id=? ORDER BY created_at,id",(r,n)->new ModerationAction(r.getString(1),r.getString(2),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,3)),id));
     }
     @Transactional public ModerationDetail moderate(UUID actor,UUID id,Moderation body){
         UUID author=db.query("SELECT customer_id FROM reviews WHERE id=? FOR UPDATE",(r,n)->r.getObject(1,UUID.class),id).stream().findFirst().orElseThrow(ReviewService::missing);

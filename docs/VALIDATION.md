@@ -1,5 +1,7 @@
 # Development validation — 24 December 2026
 
+> **Historical PostgreSQL baseline:** for the current MySQL 8.4 runtime, upgrade, deployment and recovery instructions, see [MySQL release readiness](MYSQL_RELEASE_READINESS.md). PostgreSQL validation results remain historical, not current MySQL release evidence.
+
 Validated the development increment in an isolated local environment using Java 21, Maven 3.9.11, PostgreSQL 16.4, Node.js 24, and npm.
 
 | Check | Result |

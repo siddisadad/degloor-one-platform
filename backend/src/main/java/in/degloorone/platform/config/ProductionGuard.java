@@ -21,6 +21,8 @@ public final class ProductionGuard implements ApplicationContextInitializer<Conf
                 && env.getProperty("spring.flyway.user", "").isBlank()
                 && env.getProperty("spring.flyway.password", "").isBlank()
                 && env.getProperty("spring.flyway.url", "").isBlank(), "Flyway must use the restricted datasource with clean disabled");
+        require(!env.getProperty("spring.flyway.placeholders.demo-data-enabled", Boolean.class, false)
+            && !env.getProperty("APP_DEMO_DATA_ENABLED", Boolean.class, false), "Demo listings must be disabled");
         require(!env.getProperty("app.payment-sandbox-enabled", Boolean.class, false)
             && env.getProperty("app.payment-sandbox-secret", "").isEmpty(), "Payment simulation must be disabled and its secret unset");
         require("none".equals(env.getProperty("server.forward-headers-strategy", "")), "Untrusted forwarded headers must stay disabled");

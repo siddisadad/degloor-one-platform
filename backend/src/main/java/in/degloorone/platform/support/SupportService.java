@@ -23,7 +23,7 @@ public class SupportService {
     public record History(String status,String response,OffsetDateTime at){}
     public record Detail(Summary summary,String description,List<History> history){}
     public record Monitor(long pendingProviders,long approvedProviders,long activeCategories,long openServiceRequests,long completedServices,long reportedReviews,long openComplaints){}
-    private static final RowMapper<Summary> SUMMARY=(r,n)->new Summary(r.getObject("id",UUID.class),r.getObject("order_id",UUID.class),r.getObject("service_request_id",UUID.class),r.getString("subject"),r.getString("status"),r.getObject("created_at",OffsetDateTime.class),r.getObject("updated_at",OffsetDateTime.class));
+    private static final RowMapper<Summary> SUMMARY=(r,n)->new Summary(r.getObject("id",UUID.class),r.getObject("order_id",UUID.class),r.getObject("service_request_id",UUID.class),r.getString("subject"),r.getString("status"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"created_at"),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,"updated_at"));
     private static ResponseStatusException missing(){return new ResponseStatusException(HttpStatus.NOT_FOUND,"Complaint or linked transaction not found");}
     private static ResponseStatusException conflict(String msg){return new ResponseStatusException(HttpStatus.CONFLICT,msg);}
     private static String digest(String value){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));}catch(Exception e){throw new IllegalStateException(e);}}
@@ -50,7 +50,7 @@ public class SupportService {
     public Detail view(UUID id){
         var summary=db.query("SELECT * FROM complaints WHERE id=?",SUMMARY,id).stream().findFirst().orElseThrow(SupportService::missing);
         String description=db.queryForObject("SELECT description FROM complaints WHERE id=?",String.class,id);
-        return new Detail(summary,description,db.query("SELECT status,response,created_at FROM complaint_history WHERE complaint_id=? ORDER BY created_at,id",(r,n)->new History(r.getString(1),r.getString(2),r.getObject(3,OffsetDateTime.class)),id));
+        return new Detail(summary,description,db.query("SELECT status,response,created_at FROM complaint_history WHERE complaint_id=? ORDER BY created_at,id",(r,n)->new History(r.getString(1),r.getString(2),in.degloorone.platform.config.MysqlJdbcConfig.utc(r,3)),id));
     }
     @Transactional public Detail update(UUID actor,UUID id,Update body){
         var row=db.query("SELECT reporter_id,status FROM complaints WHERE id=? FOR UPDATE",(r,n)->Map.entry(r.getObject(1,UUID.class),Status.valueOf(r.getString(2))),id).stream().findFirst().orElseThrow(SupportService::missing);
