@@ -107,7 +107,7 @@ jobs:
       - name: Android debug build
         run: flutter build apk --debug --dart-define=API_BASE=http://10.0.2.2:8080/api/v1
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: degloor-one-android-debug-not-for-release
           path: mobile/build/app/outputs/flutter-apk/app-debug.apk
