@@ -41,6 +41,7 @@ public class SecurityConfig {
         return http.csrf(csrf->csrf.disable()).cors(cors->{}).sessionManagement(s->s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .exceptionHandling(e->e.authenticationEntryPoint((req,resp,ex)->{resp.setStatus(401);resp.setContentType("application/json");json.writeValue(resp.getWriter(),ApiErrors.body("UNAUTHORIZED","Sign in required"));}).accessDeniedHandler((req,resp,ex)->{resp.setStatus(403);resp.setContentType("application/json");json.writeValue(resp.getWriter(),ApiErrors.body("FORBIDDEN","Permission denied"));}))
             .authorizeHttpRequests(a->a.requestMatchers("/actuator/health","/actuator/health/liveness","/actuator/health/readiness").permitAll()
+                .requestMatchers("/swagger-ui.html","/swagger-ui/**","/v3/api-docs/**").permitAll()
                 .requestMatchers(HttpMethod.POST,"/api/v1/auth/register","/api/v1/auth/login","/api/v1/auth/refresh","/api/v1/payments/webhook").permitAll()
                 .requestMatchers("/api/v1/admin/**").hasAnyRole("ADMIN","SUPER_ADMIN")
                 .requestMatchers(HttpMethod.GET,"/api/v1/businesses/mine").authenticated()

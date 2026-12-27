@@ -20,7 +20,7 @@ Development foundation for authorized local operators. Do not use real customer 
 
 Prerequisites: PostgreSQL 16 same-major client tools (pg_dump, pg_restore, psql), Bash, sha256sum, secure backup directory, database credentials via protected .pgpass/PGPASSFILE or secret management. No passwords in shell arguments, source code or archive names. Run against an explicitly selected permitted DB. Archives contain sensitive database rows, including credential hashes and personal data: restrict access, encrypt at rest and in transit, and use an approved retention and offsite policy. Never commit archives or upload them into chat. Archive checksums detect accidental changes, not authenticity.
 
-Example for the local disposable stack; use your authorized target and protected credentials:
+Example for a local PostgreSQL database; use your authorized target and protected credentials:
 
 ```sh
 export PGHOST=127.0.0.1 PGPORT=5432 PGUSER=degloorone PGDATABASE=degloorone
@@ -48,4 +48,4 @@ After restoring, verify expected Flyway versions/checksums, row counts, foreign 
 A recurring encrypted backup policy, tested recovery objectives (RPO/RTO), PITR/WAL, replication, automated scheduled jobs, actual restore drill and external monitoring are still required before production. No backup/restore web endpoint exists.
 
 ## v1.0.0 RC1
-For a controlled production-profile deployment, use [PRODUCTION_DEPLOYMENT.md](PRODUCTION_DEPLOYMENT.md). The development stack and original backup/recovery scripts remain compatible. The production gateway accepts only a direct configured peer for its overwritten client-address header and uses a separate readiness endpoint with the database included. Production request telemetry does not log raw request paths, bodies, credentials or IP addresses. The production CI job adds a disposable backup/restore drill; actual RPO/RTO and offsite backup evidence remain acceptance gates.
+Production deployment packaging and instructions are not maintained in this repository. Local development uses separately started backend, web and database processes. The production profile accepts only a configured direct proxy peer for its overwritten client-address header and uses a separate readiness endpoint with the database included. Production request telemetry does not log raw request paths, bodies, credentials or IP addresses. Automated production backup/restore drills are not configured; actual RPO/RTO and offsite backup evidence remain acceptance gates.

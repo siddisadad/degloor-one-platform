@@ -1,6 +1,6 @@
 # DEGLOOR ONE mobile — v1.0.0 release candidate (not store-approved)
 
-One Flutter app for Android and iOS, integrated with the compatible Java/Spring Boot API and PostgreSQL. Start the disposable local stack from the repository root first.
+One Flutter app for Android and iOS, integrated with the compatible Java/Spring Boot API and MySQL. Start the local API and database as described in the repository README first.
 
 ## Getting started
 
@@ -16,7 +16,7 @@ flutter run --dart-define=API_BASE=http://10.0.2.2:8080/api/v1
 flutter run --dart-define=API_BASE=http://localhost:8080/api/v1
 ```
 
-The default API base is the Android emulator address. Physical devices require a reachable **HTTPS** test API. Keep development-only HTTP settings out of release builds. The local Compose stack binds to host loopback, so do not simply expose it to the Internet.
+The default API base is the Android emulator address. Physical devices require a reachable **HTTPS** test API. Keep development-only HTTP settings out of release builds.
 
 ## Roles and workflows
 

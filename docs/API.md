@@ -2,6 +2,8 @@
 
 Base `/api/v1`. JSON. Successful authenticated calls use `Authorization: Bearer <accessToken>`; roles and ownership derive from server-side identity. Errors contain `code`, `message`, `traceId` (error occurrence ID; full correlation tracing pending), `fieldErrors`.
 
+Interactive API reference: run the backend locally and open `/swagger-ui.html`; the machine-readable OpenAPI document is at `/v3/api-docs`. Use the access token from `/auth/login` with Swagger UI's **Authorize** dialog for protected endpoints. Documentation endpoints are disabled in the production profile.
+
 | Method | Path | Authorization | Response |
 |---|---|---|---|
 | POST | /auth/register | public | 201 user |
@@ -17,6 +19,7 @@ Base `/api/v1`. JSON. Successful authenticated calls use `Authorization: Bearer 
 | DELETE | /users/me/addresses/{id} | owner | 204 removed; default reassigned if necessary |
 | GET | /cities | public | city list |
 | GET | /businesses | public | published businesses, filters q/category/cityId/page/size |
+| GET | /businesses/community | public | public-source directory listings, filters cityId/q/category/page/size; entries are not owner-verified |
 | GET | /businesses/{id} | public | approved business only |
 | POST | /businesses | bearer | 201 pending business |
 | GET | /businesses/mine | bearer | owned businesses including status |
@@ -42,6 +45,8 @@ Product create/update:
 {"name":"Example item","category":"Groceries","description":"Development fixture","price":50.00,"inStock":true,"published":false}
 ```
 Registration requires `email`, `displayName`, `password`; login requires email/password; refresh requires `refreshToken`. Duplicate registration is rejected with 409. Access denied 401/403. Public requests for non-approved businesses return 404. Search result is `{ "businesses": [...], "products": [...], "services": [...], "jobs": [...] }` and accepts type `all`, `business`, `product`, `service`, `job`. Page starts at zero, size 1–100, default 20 per result type. Unselected result types return empty lists.
+
+Development preview data: public business, provider and job records may include `isDemo: true`. These are clearly marked sample listings, are not verified real entities, and must not accept orders, service requests or job applications. The V10 migration seeds one of each for local UI preview by default; their backing accounts are disabled. Set `APP_DEMO_DATA_ENABLED=false` to skip local seed rows. The production profile always disables these inserts.
 
 ## Profile, address and inventory contracts (v0.2.0 baseline)
 

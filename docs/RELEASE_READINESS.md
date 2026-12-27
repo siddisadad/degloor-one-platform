@@ -7,9 +7,9 @@ The original twenty v1.0 specifications remain authoritative; RC1 does not imply
 | Gate | Status / required evidence | Proposed owner |
 |---|---|---|
 | Existing business workflows | Regression and mobile live path evidence in VALIDATION.md; add real device service/delivery/job/support coverage and business UAT | QA + product |
-| Production package | Separate production API/edge images, preflight and fail-closed profile; Docker build/compose job must pass on runner and approved host | DevOps |
+| Production package | No production deployment packaging is included in this repository; select, configure and validate the hosting architecture before launch | DevOps |
 | Hosted CI | Previous push failed at startup before jobs began; check Actions availability, account/repo billing/runner policy with owner; require successful jobs on candidate commit | Repository owner |
-| Supply chain | Dependency updates configured; full Maven/npm/mobile and container CVE scans, signed release provenance, immutable approved image digests and remediation evidence needed | Security + DevOps |
+| Supply chain | Dependency updates configured; full Maven/npm/mobile CVE scans, signed release provenance and remediation evidence needed | Security + DevOps |
 | Network and TLS | Configure real DNS, certificates, firewall, private networks, approved edge rate limits and external checks; monitor and test source-IP boundary | DevOps |
 | Data | Separate DB administrator/app accounts; review least privilege and encryption, migration/backup/restore, offsite retention, measured RPO/RTO and rollback rehearsal | DBA |
 | Security | Threat model, authorization/IDOR review, admin MFA, abuse controls, penetration test, secrets rotation, patch plan, incident runbook. No unresolved critical/high risks without explicit sign-off | Security |
@@ -22,11 +22,11 @@ The original twenty v1.0 specifications remain authoritative; RC1 does not imply
 | Release sign-off | Named approvers, approved scope and exceptions, tested rollback/restore, go/no-go meeting and authorized publish | LLP management |
 
 ## Release sequencing
-1. Restore hosted CI service; run the monorepo including the production job with synthetic data. Review all failures and commit remediation.
+1. Restore hosted CI service; run the monorepo with synthetic data. Review all failures and commit remediation.
 2. Deploy to an isolated staging host with separate secrets, trusted TLS and restricted database. Use this runbook and external monitoring.
 3. Validate Android/iOS on target devices and complete signing verification. No production payment simulations, real customer fixtures or credentials in source/app builds.
 4. Complete security, privacy, backup/recovery and performance gates. Agree a cash-only initial launch scope or finish payment integration.
-5. Conduct pilot/UAT, review evidence and approve a final commit, immutable images and release notes. Tag v1.0.0 and publish only after explicit approval.
+5. Conduct pilot/UAT, review evidence and approve a final commit and release notes. Tag v1.0.0 and publish only after explicit approval.
 6. Observe service during launch and trigger controlled rollback if health, error-rate or customer-safety thresholds are breached.
 
 All checklist entries must have an owner, evidence, decision date and approver; no blanket "completed" based on code existing. This register deliberately leaves deployment and official launch pending rather than certifying unobserved outcomes.

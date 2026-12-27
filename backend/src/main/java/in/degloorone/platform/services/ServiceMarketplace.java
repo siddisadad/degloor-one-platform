@@ -28,17 +28,17 @@ public class ServiceMarketplace {
     public ServiceMarketplace(JdbcTemplate db,ObjectMapper json,NotificationService notifications){this.db=db;this.json=json;this.notifications=notifications;}
     public record Category(UUID id,String name,String description,boolean active){}
     public record CategoryRef(UUID id,String name,boolean active){}
-    public record PublicProvider(UUID id,UUID cityId,String cityName,String name,String area,String description,boolean available,List<CategoryRef> categories,BigDecimal averageRating,long reviewCount){}
+    public record PublicProvider(UUID id,UUID cityId,String cityName,String name,String area,String description,boolean available,boolean isDemo,List<CategoryRef> categories,BigDecimal averageRating,long reviewCount){}
     public record Profile(UUID id,UUID userId,UUID cityId,String cityName,String name,String area,String phone,String description,String status,boolean available,String reviewNote,List<CategoryRef> categories){}
     public record RequestSummary(UUID id,UUID providerId,String providerName,String categoryName,String customerName,String area,OffsetDateTime scheduledStart,OffsetDateTime scheduledEnd,String status,OffsetDateTime createdAt){}
     public record History(String status,OffsetDateTime at){}
     public record RequestDetail(RequestSummary summary,String details,JsonNode address,List<History> history){}
     private record Locked(UUID customer,UUID provider,UUID providerUser,String providerStatus,Status status,OffsetDateTime start,OffsetDateTime end){}
     private static final RowMapper<Category> CATEGORY=(r,n)->new Category(r.getObject("id",UUID.class),r.getString("name"),r.getString("description"),r.getBoolean("active"));
-    private static final String CATEGORY_JSON="(SELECT COALESCE(jsonb_agg(jsonb_build_object('id',c.id,'name',c.name,'active',c.active) ORDER BY c.name,c.id),'[]'::jsonb)::text FROM service_provider_categories pc JOIN service_categories c ON c.id=pc.category_id WHERE pc.provider_id=p.id";
-    private static final String PUBLIC_SQL="SELECT p.*,ct.name AS city_name,"+CATEGORY_JSON+" AND c.active) AS category_data,COALESCE(r.average,0) AS average_rating,r.count AS review_count FROM service_providers p JOIN cities ct ON ct.id=p.city_id JOIN users u ON u.id=p.user_id CROSS JOIN LATERAL (SELECT round(avg(rating),1) AS average,count(*) AS count FROM reviews WHERE provider_id=p.id AND status='PUBLISHED') r ";
+    private static final String CATEGORY_JSON="(SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('id',c.id,'name',c.name,'active',c.active)),'[]') FROM service_provider_categories pc JOIN service_categories c ON c.id=pc.category_id WHERE pc.provider_id=p.id";
+    private static final String PUBLIC_SQL="SELECT p.*,ct.name AS city_name,"+CATEGORY_JSON+" AND c.active) AS category_data,COALESCE(r.average,0) AS average_rating,COALESCE(r.review_count,0) AS review_count FROM service_providers p JOIN cities ct ON ct.id=p.city_id JOIN users u ON u.id=p.user_id LEFT JOIN (SELECT provider_id,ROUND(AVG(rating),1) AS average,COUNT(*) AS review_count FROM reviews WHERE status='PUBLISHED' GROUP BY provider_id) r ON r.provider_id=p.id ";
     private static final String PROFILE_SQL="SELECT p.*,ct.name AS city_name,"+CATEGORY_JSON+") AS category_data FROM service_providers p JOIN cities ct ON ct.id=p.city_id ";
-    private static final String PUBLIC_FILTER="p.status='APPROVED' AND u.active AND EXISTS(SELECT 1 FROM service_provider_categories pc JOIN service_categories c ON c.id=pc.category_id WHERE pc.provider_id=p.id AND c.active)";
+    private static final String PUBLIC_FILTER="p.status='APPROVED' AND (u.active OR p.is_demo) AND EXISTS(SELECT 1 FROM service_provider_categories pc JOIN service_categories c ON c.id=pc.category_id WHERE pc.provider_id=p.id AND c.active)";
     private static final String SUMMARY_SQL="SELECT r.*,r.address_snapshot->>'area' AS area FROM service_requests r ";
     private static final RowMapper<RequestSummary> SUMMARY=(r,n)->new RequestSummary(r.getObject("id",UUID.class),r.getObject("provider_id",UUID.class),r.getString("provider_name"),r.getString("category_name"),r.getString("customer_name"),r.getString("area"),r.getObject("scheduled_start",OffsetDateTime.class),r.getObject("scheduled_end",OffsetDateTime.class),r.getString("status"),r.getObject("created_at",OffsetDateTime.class));
     private static ResponseStatusException missing(){return new ResponseStatusException(HttpStatus.NOT_FOUND,"Service provider or request not found");}
@@ -50,7 +50,7 @@ public class ServiceMarketplace {
     private List<CategoryRef> refs(ResultSet r)throws SQLException{
         try{return json.readValue(r.getString("category_data"),new TypeReference<List<CategoryRef>>(){});}catch(Exception e){throw new IllegalStateException("Invalid category data",e);}
     }
-    private PublicProvider publicRow(ResultSet r,int n)throws SQLException{return new PublicProvider(r.getObject("id",UUID.class),r.getObject("city_id",UUID.class),r.getString("city_name"),r.getString("name"),r.getString("area"),r.getString("description"),r.getBoolean("available"),refs(r),r.getBigDecimal("average_rating"),r.getLong("review_count"));}
+    private PublicProvider publicRow(ResultSet r,int n)throws SQLException{return new PublicProvider(r.getObject("id",UUID.class),r.getObject("city_id",UUID.class),r.getString("city_name"),r.getString("name"),r.getString("area"),r.getString("description"),r.getBoolean("available"),r.getBoolean("is_demo"),refs(r),r.getBigDecimal("average_rating"),r.getLong("review_count"));}
     private Profile profileRow(ResultSet r,int n)throws SQLException{return new Profile(r.getObject("id",UUID.class),r.getObject("user_id",UUID.class),r.getObject("city_id",UUID.class),r.getString("city_name"),r.getString("name"),r.getString("area"),r.getString("phone"),r.getString("description"),r.getString("status"),r.getBoolean("available"),r.getString("review_note"),refs(r));}
     public List<Category> categories(boolean all){return db.query("SELECT * FROM service_categories WHERE (? OR active) ORDER BY name,id",CATEGORY,all);}
     @Transactional public Category saveCategory(UUID actor,UUID id,CategoryInput b){
@@ -64,7 +64,7 @@ public class ServiceMarketplace {
     }
     public List<PublicProvider> discover(String q,UUID city,UUID category,String categoryName,boolean availableOnly,double minRating,int page,int size){
         if(q.length()>150||categoryName.length()>80||!Double.isFinite(minRating)||minRating<0||minRating>5)throw bad("Invalid service filters");
-        return db.query(PUBLIC_SQL+"WHERE "+PUBLIC_FILTER+" AND (CAST(? AS uuid) IS NULL OR p.city_id=?) AND (NOT ? OR p.available) AND COALESCE(r.average,0)>=? AND EXISTS(SELECT 1 FROM service_provider_categories pc JOIN service_categories c ON c.id=pc.category_id WHERE pc.provider_id=p.id AND c.active AND (CAST(? AS uuid) IS NULL OR c.id=?) AND (?='' OR lower(c.name)=lower(?)) AND (?='' OR strpos(lower(p.name||' '||p.description||' '||p.area||' '||c.name),lower(?))>0)) ORDER BY p.available DESC,p.name,p.id LIMIT ? OFFSET ?",
+        return db.query(PUBLIC_SQL+"WHERE "+PUBLIC_FILTER+" AND (? IS NULL OR p.city_id=?) AND (NOT ? OR p.available) AND COALESCE(r.average,0)>=? AND EXISTS(SELECT 1 FROM service_provider_categories pc JOIN service_categories c ON c.id=pc.category_id WHERE pc.provider_id=p.id AND c.active AND (? IS NULL OR c.id=?) AND (?='' OR lower(c.name)=lower(?)) AND (?='' OR LOCATE(LOWER(?),LOWER(CONCAT(p.name,' ',p.description,' ',p.area,' ',c.name)))>0)) ORDER BY p.available DESC,p.name,p.id LIMIT ? OFFSET ?",
             this::publicRow,city,city,availableOnly,minRating,category,category,categoryName,categoryName,q,q,size,BusinessService.offset(page,size));
     }
     public PublicProvider publicProvider(UUID id){return db.query(PUBLIC_SQL+"WHERE p.id=? AND "+PUBLIC_FILTER,this::publicRow,id).stream().findFirst().orElseThrow(ServiceMarketplace::missing);}
@@ -115,7 +115,7 @@ public class ServiceMarketplace {
         }
         Instant now=Instant.now(),start=body.scheduledStart().toInstant();
         if(start.isBefore(now.plusSeconds(5*60))||start.isAfter(now.plus(Duration.ofDays(90))))throw bad("Choose a start at least five minutes and no more than 90 days ahead");
-        var p=db.query("SELECT p.id,p.user_id,p.name,p.city_id,c.name AS category_name FROM service_providers p JOIN users u ON u.id=p.user_id JOIN service_provider_categories pc ON pc.provider_id=p.id JOIN service_categories c ON c.id=pc.category_id WHERE p.id=? AND c.id=? AND p.status='APPROVED' AND p.available AND c.active AND u.active FOR SHARE OF p,c",
+        var p=db.query("SELECT p.id,p.user_id,p.name,p.city_id,c.name AS category_name FROM service_providers p JOIN users u ON u.id=p.user_id JOIN service_provider_categories pc ON pc.provider_id=p.id JOIN service_categories c ON c.id=pc.category_id WHERE p.id=? AND c.id=? AND p.status='APPROVED' AND p.available AND NOT p.is_demo AND c.active AND u.active FOR SHARE OF p,c",
           (r,n)->new Object[]{r.getObject("user_id",UUID.class),r.getString("name"),r.getObject("city_id",UUID.class),r.getString("category_name")},body.providerId(),body.categoryId()).stream().findFirst().orElseThrow(()->conflict("Service provider/category is not available"));
         UUID providerUser=(UUID)p[0];
         if(customer.equals(providerUser))throw conflict("You cannot book your own service");

@@ -2,8 +2,8 @@ spring:
   application:
     name: degloor-one
   datasource:
-    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/degloorone}
-    username: ${SPRING_DATASOURCE_USERNAME:degloorone}
+    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/degloorone?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
+    username: ${SPRING_DATASOURCE_USERNAME:root}
     password: ${SPRING_DATASOURCE_PASSWORD}
   servlet:
     multipart:
@@ -11,6 +11,8 @@ spring:
       max-request-size: 3MB
   flyway:
     enabled: true
+    placeholders:
+      demo-data-enabled: ${APP_DEMO_DATA_ENABLED:true}
 server:
   forward-headers-strategy: none
   error:

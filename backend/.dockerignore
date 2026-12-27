@@ -1,7 +1,0 @@
-target
-.env
-*.log
-
-.env.*
-*.jks
-*.keystore

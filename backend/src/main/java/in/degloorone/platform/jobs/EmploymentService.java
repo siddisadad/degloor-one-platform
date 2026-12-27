@@ -25,23 +25,23 @@ public class EmploymentService {
     public record Employer(UUID id,UUID userId,UUID cityId,String cityName,String name,String area,String phone,String description,String status,String reviewNote){}
     public record Seeker(UUID cityId,String cityName,String name,String phone,String skills,String education,int experienceYears,String summary,boolean alertsEnabled,String alertCategory){}
     public record PublicJob(UUID id,String employerName,UUID cityId,String cityName,String title,String category,String area,String description,String requirements,
-        String employmentType,int vacancies,long remainingVacancies,BigDecimal salaryMin,BigDecimal salaryMax,LocalDate applyBy,OffsetDateTime publishedAt){}
+        String employmentType,int vacancies,long remainingVacancies,BigDecimal salaryMin,BigDecimal salaryMax,LocalDate applyBy,OffsetDateTime publishedAt,boolean isDemo){}
     public record ManagedJob(PublicJob job,String status,String reviewNote,long applicationCount){}
     public record History(String status,OffsetDateTime at){}
     public record Application(UUID id,UUID jobId,String jobTitle,String employerName,String jobStatus,String status,JsonNode candidate,String coverNote,OffsetDateTime createdAt,List<History> history){}
     public record Summary(long pendingEmployers,long approvedEmployers,long pendingJobs,long publishedJobs,long applications,long hired){}
-    private record LockedJob(UUID id,UUID employer,UUID owner,String employerStatus,boolean ownerActive,JobStatus status,LocalDate applyBy,int vacancies,UUID city,String category,String note){}
+    private record LockedJob(UUID id,UUID employer,UUID owner,String employerStatus,boolean ownerActive,boolean employerDemo,JobStatus status,LocalDate applyBy,int vacancies,UUID city,String category,String note){}
     private record LockedApplication(UUID seeker,ApplicationStatus status){}
     private static final String EMPLOYER_SQL="SELECT e.*,c.name city_name FROM employer_profiles e JOIN cities c ON c.id=e.city_id ";
     private static final String SEEKER_SQL="SELECT s.*,c.name city_name FROM job_seeker_profiles s JOIN cities c ON c.id=s.city_id ";
     private static final String JOB_SQL="SELECT j.*,e.name employer_name,e.city_id,c.name city_name,e.user_id employer_user,e.status employer_status,u.active owner_active,"+
-        "counts.total application_count,counts.hired hired_count FROM jobs j JOIN employer_profiles e ON e.id=j.employer_id JOIN cities c ON c.id=e.city_id JOIN users u ON u.id=e.user_id "+
-        "CROSS JOIN LATERAL (SELECT count(*) total,count(*) FILTER(WHERE status='HIRED') hired FROM job_applications a WHERE a.job_id=j.id) counts ";
-    private static final String LIVE="j.status='PUBLISHED' AND e.status='APPROVED' AND u.active AND j.apply_by >= ? AND counts.hired<j.vacancies";
+        "e.is_demo AS employer_is_demo,COALESCE(counts.total,0) application_count,COALESCE(counts.hired,0) hired_count FROM jobs j JOIN employer_profiles e ON e.id=j.employer_id JOIN cities c ON c.id=e.city_id JOIN users u ON u.id=e.user_id "+
+        "LEFT JOIN (SELECT job_id,COUNT(*) total,SUM(CASE WHEN status='HIRED' THEN 1 ELSE 0 END) hired FROM job_applications GROUP BY job_id) counts ON counts.job_id=j.id ";
+    private static final String LIVE="j.status='PUBLISHED' AND e.status='APPROVED' AND (u.active OR e.is_demo) AND j.apply_by >= ? AND COALESCE(counts.hired,0)<j.vacancies";
     private static final String APP_SQL="SELECT a.*,j.title job_title,j.status job_status,e.name employer_name,e.user_id employer_user FROM job_applications a JOIN jobs j ON j.id=a.job_id JOIN employer_profiles e ON e.id=j.employer_id ";
     private static final RowMapper<Employer> EMPLOYER=(r,n)->new Employer(r.getObject("id",UUID.class),r.getObject("user_id",UUID.class),r.getObject("city_id",UUID.class),r.getString("city_name"),r.getString("name"),r.getString("area"),r.getString("phone"),r.getString("description"),r.getString("status"),r.getString("review_note"));
     private static final RowMapper<Seeker> SEEKER=(r,n)->new Seeker(r.getObject("city_id",UUID.class),r.getString("city_name"),r.getString("name"),r.getString("phone"),r.getString("skills"),r.getString("education"),r.getInt("experience_years"),r.getString("summary"),r.getBoolean("alerts_enabled"),r.getString("alert_category"));
-    private static final RowMapper<PublicJob> PUBLIC=(r,n)->new PublicJob(r.getObject("id",UUID.class),r.getString("employer_name"),r.getObject("city_id",UUID.class),r.getString("city_name"),r.getString("title"),r.getString("category"),r.getString("area"),r.getString("description"),r.getString("requirements"),r.getString("employment_type"),r.getInt("vacancies"),r.getInt("vacancies")-r.getLong("hired_count"),r.getBigDecimal("salary_min"),r.getBigDecimal("salary_max"),r.getObject("apply_by",LocalDate.class),r.getObject("published_at",OffsetDateTime.class));
+    private static final RowMapper<PublicJob> PUBLIC=(r,n)->new PublicJob(r.getObject("id",UUID.class),r.getString("employer_name"),r.getObject("city_id",UUID.class),r.getString("city_name"),r.getString("title"),r.getString("category"),r.getString("area"),r.getString("description"),r.getString("requirements"),r.getString("employment_type"),r.getInt("vacancies"),r.getInt("vacancies")-r.getLong("hired_count"),r.getBigDecimal("salary_min"),r.getBigDecimal("salary_max"),r.getObject("apply_by",LocalDate.class),r.getObject("published_at",OffsetDateTime.class),r.getBoolean("employer_is_demo"));
     private static final RowMapper<ManagedJob> MANAGED=(r,n)->new ManagedJob(PUBLIC.mapRow(r,n),r.getString("status"),r.getString("review_note"),r.getLong("application_count"));
     private static ResponseStatusException missing(){return new ResponseStatusException(HttpStatus.NOT_FOUND,"Employment record not found");}
     private static ResponseStatusException bad(String message){return new ResponseStatusException(HttpStatus.BAD_REQUEST,message);}
@@ -88,8 +88,8 @@ public class EmploymentService {
     public List<PublicJob> discover(String q,UUID city,String category,Type type,int page,int size){
         if(q.length()>150||category.length()>80)throw bad("Invalid job filters");
         String t=type==null?"":type.name();
-        return db.query(JOB_SQL+"WHERE "+LIVE+" AND (CAST(? AS uuid) IS NULL OR e.city_id=?) AND (?='' OR lower(j.category)=lower(?)) AND (?='' OR j.employment_type=?) "+
-            "AND (?='' OR strpos(lower(j.title||' '||j.description||' '||j.requirements||' '||j.category||' '||j.area||' '||e.name),lower(?))>0) ORDER BY j.published_at DESC,j.id LIMIT ? OFFSET ?",
+        return db.query(JOB_SQL+"WHERE "+LIVE+" AND (? IS NULL OR e.city_id=?) AND (?='' OR lower(j.category)=lower(?)) AND (?='' OR j.employment_type=?) "+
+            "AND (?='' OR LOCATE(LOWER(?),LOWER(CONCAT(j.title,' ',j.description,' ',j.requirements,' ',j.category,' ',j.area,' ',e.name)))>0) ORDER BY j.published_at DESC,j.id LIMIT ? OFFSET ?",
             PUBLIC,today(),city,city,category,category,t,t,q,q,size,BusinessService.offset(page,size));
     }
     public PublicJob publicJob(UUID id){return db.query(JOB_SQL+"WHERE j.id=? AND "+LIVE,PUBLIC,id,today()).stream().findFirst().orElseThrow(EmploymentService::missing);}
@@ -103,8 +103,8 @@ public class EmploymentService {
         return db.query(JOB_SQL+"WHERE (?='' OR j.status=?) ORDER BY j.updated_at DESC,j.id LIMIT ? OFFSET ?",MANAGED,s,s,size,BusinessService.offset(page,size));
     }
     private LockedJob lockJob(UUID id){
-        return db.query("SELECT j.*,e.user_id,e.status employer_status,e.city_id,u.active owner_active FROM jobs j JOIN employer_profiles e ON e.id=j.employer_id JOIN users u ON u.id=e.user_id WHERE j.id=? FOR UPDATE OF j",
-            (r,n)->new LockedJob(r.getObject("id",UUID.class),r.getObject("employer_id",UUID.class),r.getObject("user_id",UUID.class),r.getString("employer_status"),r.getBoolean("owner_active"),JobStatus.valueOf(r.getString("status")),r.getObject("apply_by",LocalDate.class),r.getInt("vacancies"),r.getObject("city_id",UUID.class),r.getString("category"),r.getString("review_note")),id).stream().findFirst().orElseThrow(EmploymentService::missing);
+        return db.query("SELECT j.*,e.user_id,e.status employer_status,e.city_id,e.is_demo employer_demo,u.active owner_active FROM jobs j JOIN employer_profiles e ON e.id=j.employer_id JOIN users u ON u.id=e.user_id WHERE j.id=? FOR UPDATE OF j",
+            (r,n)->new LockedJob(r.getObject("id",UUID.class),r.getObject("employer_id",UUID.class),r.getObject("user_id",UUID.class),r.getString("employer_status"),r.getBoolean("owner_active"),r.getBoolean("employer_demo"),JobStatus.valueOf(r.getString("status")),r.getObject("apply_by",LocalDate.class),r.getInt("vacancies"),r.getObject("city_id",UUID.class),r.getString("category"),r.getString("review_note")),id).stream().findFirst().orElseThrow(EmploymentService::missing);
     }
     private void own(LockedJob j,UUID user){if(!j.owner().equals(user))throw missing();if(!j.ownerActive()||!j.employerStatus().equals("APPROVED"))throw forbidden();}
     private long hired(UUID job){return db.queryForObject("SELECT count(*) FROM job_applications WHERE job_id=? AND status='HIRED'",Long.class,job);}
@@ -161,7 +161,7 @@ public class EmploymentService {
     }
     @Transactional public Application apply(UUID user,UUID id,Apply b){
         if(db.query("SELECT id FROM users WHERE id=? AND active FOR NO KEY UPDATE",(r,n)->r.getObject(1,UUID.class),user).isEmpty())throw missing();
-        LockedJob j=lockJob(id);if(j.owner().equals(user))throw conflict("Cannot apply to your own vacancy");
+        LockedJob j=lockJob(id);if(j.owner().equals(user))throw conflict("Cannot apply to your own vacancy");if(j.employerDemo())throw conflict("Demo vacancies do not accept applications");
         String note=clean(b.coverNote());
         var existing=db.query("SELECT id,cover_note FROM job_applications WHERE job_id=? AND seeker_id=?",(r,n)->Map.entry(r.getObject(1,UUID.class),r.getString(2)),id,user);
         if(!existing.isEmpty()){

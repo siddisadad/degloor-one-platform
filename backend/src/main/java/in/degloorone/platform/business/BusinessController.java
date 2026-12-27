@@ -15,6 +15,7 @@ public class BusinessController {
     public record Review(@NotNull BusinessService.Decision decision,@Size(max=500) String note){}
     @GetMapping("/cities") List<BusinessService.City> cities(){return service.cities();}
     @GetMapping("/businesses") List<BusinessService.PublicBusiness> list(@RequestParam(required=false) UUID cityId,@RequestParam(defaultValue="") String category,@RequestParam(defaultValue="") String q,@RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="20") int size){return service.discover(cityId,category,q,page,size);}
+    @GetMapping("/businesses/community") List<BusinessService.CommunityListing> community(@RequestParam UUID cityId,@RequestParam(defaultValue="") String category,@RequestParam(defaultValue="") String q,@RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="20") int size){return service.community(cityId,category,q,page,size);}
     @GetMapping("/businesses/{id}") BusinessService.PublicBusiness details(@PathVariable UUID id){return service.publicById(id);}
     @GetMapping("/businesses/mine") List<BusinessService.OwnBusiness> mine(@AuthenticationPrincipal AuthService.User user){return service.mine(user.id());}
     @PostMapping("/businesses") @ResponseStatus(HttpStatus.CREATED) BusinessService.OwnBusiness submit(@AuthenticationPrincipal AuthService.User user,@Valid @RequestBody Submit request){return service.submit(user.id(),request);}

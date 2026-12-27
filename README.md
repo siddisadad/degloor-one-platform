@@ -5,21 +5,22 @@ Single product monorepo, based on the twenty DEGLOOR ONE v1.0 specification docu
 
 ## Start developing
 
-Install Git, Docker Desktop with Compose, Java 21 + Maven 3.9 (for native backend development), Node.js 22.12+ (for web), and Flutter SDK (for mobile). Copy `.env.example` to `.env` and replace the example database password with a local development secret. If testing admin verification, supply a new local test administrator email and password (12+ characters, max 72 UTF-8 bytes). The bootstrap will refuse to elevate an existing non-admin account. To provision a **new** local super administrator for testing delegated admin management, explicitly set `APP_ADMIN_ROLE=SUPER_ADMIN` before first provisioning; the default is ADMIN and existing accounts are never elevated by changing this variable. Remove the bootstrap variables after successful initial provisioning. Do not commit `.env`.
+Install Git, Java 21 + Maven 3.9 (for native backend development), Node.js 22.12+ (for web), Flutter SDK (for mobile), and a local MySQL 8.4 server. Copy `.env.example` to `.env` and replace the example database credentials with your local MySQL credentials. Create the local `degloorone` database, then start the backend and web processes directly. If testing admin verification, supply a new local test administrator email and password (12+ characters, max 72 UTF-8 bytes). The bootstrap will refuse to elevate an existing non-admin account. Remove bootstrap variables after successful initial provisioning. Do not commit `.env`.
 
 ```sh
-cp .env.example .env
-# Edit .env first, then:
-docker compose up --build
+Copy-Item .env.example .env
+# Edit .env first, then start MySQL on localhost:3306.
+
+cd backend
+mvn spring-boot:run
+
+# In another terminal:
+cd web
+npm install
+npm run dev
 ```
 
-Web app: http://localhost:5173 · API base: http://localhost:8080/api/v1 · Health: http://localhost:8080/actuator/health.
-
-On Windows PowerShell use `Copy-Item .env.example .env` in place of `cp`. To stop, `docker compose down` (keeps the PostgreSQL volume). The stack intentionally binds ports to loopback for local development only.
-
-### Native development alternative
-
-Run `docker compose up -d db`. From `backend`, set `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, and optionally `SPRING_DATASOURCE_URL` and the bootstrap admin variables in your shell, then run `mvn spring-boot:run`. From `web`, run `npm install` and `npm run dev`. Follow [mobile/README.md](mobile/README.md) for the Flutter Android/iOS development preview.
+Web app: http://localhost:5173 · API base: http://localhost:8080/api/v1 · Swagger UI: http://localhost:8080/swagger-ui.html · Health: http://localhost:8080/actuator/health. OpenAPI JSON is at http://localhost:8080/v3/api-docs. Swagger UI and OpenAPI are disabled in the production profile.
 
 ### First end-to-end workflow
 
@@ -116,11 +117,11 @@ See [mobile setup](mobile/README.md) and [validation](docs/VALIDATION.md) for th
 
 ## New in v1.0.0 — Production readiness, deployment and official launch (RC1)
 
-- Dedicated production deployment using a compiled React build behind a Caddy HTTPS reverse proxy. The database and API are not host-published; only the edge listens publicly. Existing development Compose remains available.
+- Production deployment packaging is not included in this repository; deployment requires separately provisioned infrastructure and release review.
 - Fail-closed production configuration: no payment simulation or persistent bootstrap credentials, strict HTTPS origin, explicit direct trusted proxy, independent restricted database role, Flyway clean disabled and readiness only after valid initial administrator.
 - Separate loopback-only, transactional one-time SUPER_ADMIN provisioning, then a normal serving process with no bootstrap secrets. Server-side request correlation, privacy-minimizing status/latency logs, API no-store, readiness/liveness, edge security headers and request limits.
-- Deployment preflight validator, production-specific container builds, a disposable production-profile CI job with restore drill and dependency monitoring configuration. No automatic production publishing.
-- Version 1.0.0 RC1 is a **launch candidate**. Read [production deployment](docs/PRODUCTION_DEPLOYMENT.md) and [release gates](docs/RELEASE_READINESS.md). Do not publish until infrastructure, TLS, backup/restore, device signing and device tests, UAT, security/privacy and approval gates are satisfied. Cash-only is the current production-safe checkout scope; live digital payments and push notifications remain gated.
+- CI validates backend, web and mobile builds and tests. Production deployment packaging and deployment-specific CI are not maintained here; no automatic production publishing is configured.
+- Version 1.0.0 RC1 is a **launch candidate**. Read [release gates](docs/RELEASE_READINESS.md). Do not publish until infrastructure, TLS, backup/restore, device signing and device tests, UAT, security/privacy and approval gates are satisfied. Cash-only is the current production-safe checkout scope; live digital payments and push notifications remain gated.
 
 ## Repository structure
 
@@ -128,17 +129,15 @@ See [mobile setup](mobile/README.md) and [validation](docs/VALIDATION.md) for th
 backend/                Java 21, Spring Boot modular monolith, Flyway
 web/                    React + Vite, customer / business / admin experiences
 mobile/                 Flutter mobile client and Android/iOS projects
-backend/src/main/resources/db/migration/  PostgreSQL versioned schema
+backend/src/main/resources/db/migration/  MySQL versioned schema
 docs/specifications/     20 original v1.0 source documents
 docs/                   implementation scope, API contracts, production runbooks
-deployment/             production Compose, Caddy edge and DB initialization
-scripts/                disposable-stack smoke test
+scripts/                smoke and regression tests
 .github/workflows/      CI build, tests and analysis
-compose.yaml            local PostgreSQL + API + web environment
 ```
 
 ## Verification and development status
 
-See [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) and [docs/API.md](docs/API.md). Run `mvn -f backend/pom.xml verify` and `cd web && npm test && npm run build`. Against a disposable running stack, export `APP_ADMIN_EMAIL` and `APP_ADMIN_PASSWORD` from your local `.env` safely, then `python3 scripts/smoke.py`. The smoke test deliberately creates test users and listings; do not run against a live environment. CI does these checks automatically once GitHub Actions executes.
+See [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) and [docs/API.md](docs/API.md). Run `mvn -f backend/pom.xml verify` and `cd web && npm test && npm run build`. Against a locally running API connected to a disposable database, export `APP_ADMIN_EMAIL` and `APP_ADMIN_PASSWORD` from your local `.env` safely, then `python3 scripts/smoke.py`. The smoke test deliberately creates test users and listings; do not run against a live environment. CI does these checks automatically once GitHub Actions executes.
 
 This development increment implements cart, orders, manual cash recording, the opt-in local payment sandbox, platform delivery coordination, local service requests, verified reviews, in-app notifications, support, employment, promotions and business analytics. No live online payment processing, live courier service, refunds, service payments, paid subscription billing or external notification channels are implemented. Do not deploy it publicly. Before a pilot, implement rate limits, account recovery/email verification, secure client token persistence, admin MFA, session cleanup, telemetry, privacy policy, TLS, dependency scanning, and security/load testing. See the documentation for details.

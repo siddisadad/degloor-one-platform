@@ -6,8 +6,15 @@ spring:
       connection-timeout: 5000
   flyway:
     clean-disabled: true
+    placeholders:
+      demo-data-enabled: false
   lifecycle:
     timeout-per-shutdown-phase: 25s
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
 server:
   shutdown: graceful
   forward-headers-strategy: none

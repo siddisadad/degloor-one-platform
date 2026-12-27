@@ -1,6 +1,6 @@
 package in.degloorone.platform.business;
-import java.sql.*;
 import in.degloorone.platform.notifications.NotificationService;
+import java.time.LocalDate;
 import java.util.*;
 import org.springframework.jdbc.core.*;
 import org.springframework.stereotype.Service;
@@ -13,15 +13,21 @@ public class BusinessService {
     public BusinessService(JdbcTemplate db,NotificationService notifications){this.db=db;this.notifications=notifications;}
     public enum Decision { APPROVED, REJECTED, CHANGES_REQUESTED }
     public record City(UUID id,String name,String state,String country){}
-    public record PublicBusiness(UUID id,UUID cityId,String name,String category,String area,String address,String description,boolean verified,String publicPhone,String openingHours){}
+    public record PublicBusiness(UUID id,UUID cityId,String name,String category,String area,String address,String description,boolean verified,boolean isDemo,String publicPhone,String openingHours){}
+    public record CommunityListing(UUID id,UUID cityId,String name,String category,String area,String address,String sourceName,String sourceUrl,LocalDate sourceCheckedAt){}
     public record OwnBusiness(UUID id,UUID ownerId,UUID cityId,String name,String category,String area,String address,String description,String status,String reviewNote,String publicPhone,String openingHours){}
     private static final RowMapper<OwnBusiness> OWN=(r,n)->new OwnBusiness(r.getObject("id",UUID.class),r.getObject("owner_id",UUID.class),r.getObject("city_id",UUID.class),r.getString("name"),r.getString("category"),r.getString("area"),r.getString("address"),r.getString("description"),r.getString("status"),r.getString("review_note"),r.getString("public_phone"),r.getString("opening_hours"));
-    private static final RowMapper<PublicBusiness> PUBLIC=(r,n)->new PublicBusiness(r.getObject("id",UUID.class),r.getObject("city_id",UUID.class),r.getString("name"),r.getString("category"),r.getString("area"),r.getString("address"),r.getString("description"),true,r.getString("public_phone"),r.getString("opening_hours"));
+    private static final RowMapper<PublicBusiness> PUBLIC=(r,n)->new PublicBusiness(r.getObject("id",UUID.class),r.getObject("city_id",UUID.class),r.getString("name"),r.getString("category"),r.getString("area"),r.getString("address"),r.getString("description"),!r.getBoolean("is_demo"),r.getBoolean("is_demo"),r.getString("public_phone"),r.getString("opening_hours"));
+    private static final RowMapper<CommunityListing> COMMUNITY=(r,n)->new CommunityListing(r.getObject("id",UUID.class),r.getObject("city_id",UUID.class),r.getString("name"),r.getString("category"),r.getString("area"),r.getString("address"),r.getString("source_name"),r.getString("source_url"),r.getObject("source_checked_at",LocalDate.class));
     public List<City> cities(){return db.query("SELECT * FROM cities ORDER BY name",(r,n)->new City(r.getObject("id",UUID.class),r.getString("name"),r.getString("state"),r.getString("country")));}
     public static int offset(int page,int size){if(page<0||page>10000||size<1||size>100)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid pagination");return page*size;}
     public List<PublicBusiness> discover(UUID city,String category,String q,int page,int size){
         if(q.length()>150||category.length()>80)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Search text too long");
-        return db.query("SELECT * FROM businesses WHERE status='APPROVED' AND (CAST(? AS uuid) IS NULL OR city_id=?) AND (?='' OR lower(category)=lower(?)) AND (?='' OR strpos(lower(name||' '||description||' '||category||' '||area),lower(?))>0) ORDER BY name,id LIMIT ? OFFSET ?",PUBLIC,city,city,category,category,q,q,size,offset(page,size));
+        return db.query("SELECT * FROM businesses WHERE status='APPROVED' AND (? IS NULL OR city_id=?) AND (?='' OR lower(category)=lower(?)) AND (?='' OR LOCATE(LOWER(?),LOWER(CONCAT(name,' ',description,' ',category,' ',area)))>0) ORDER BY name,id LIMIT ? OFFSET ?",PUBLIC,city,city,category,category,q,q,size,offset(page,size));
+    }
+    public List<CommunityListing> community(UUID city,String category,String q,int page,int size){
+        if(q.length()>150||category.length()>80)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Search text too long");
+        return db.query("SELECT * FROM community_directory_listings WHERE active AND city_id=? AND (?='' OR lower(category)=lower(?)) AND (?='' OR LOCATE(LOWER(?),LOWER(CONCAT(name,' ',category,' ',area,' ',address)))>0) ORDER BY name,id LIMIT ? OFFSET ?",COMMUNITY,city,category,category,q,q,size,offset(page,size));
     }
     public PublicBusiness publicById(UUID id){return db.query("SELECT * FROM businesses WHERE id=? AND status='APPROVED'",PUBLIC,id).stream().findFirst().orElseThrow(()->missing());}
     public List<OwnBusiness> mine(UUID user){return db.query("SELECT * FROM businesses WHERE owner_id=? ORDER BY created_at DESC,id",OWN,user);}

@@ -27,7 +27,7 @@ public class GrowthService {
     public record Subscription(String effectivePlanCode,String effectivePlanName,PlanAssignment assignment){}
     public record BusinessRef(UUID id,String name,String cityName){}
     private static final String OFFER_SQL="SELECT o.*,b.name business_name,b.city_id FROM offers o JOIN businesses b ON b.id=o.business_id JOIN users u ON u.id=b.owner_id ";
-    private static final String LIVE_OFFER="o.status='ACTIVE' AND b.status='APPROVED' AND u.active AND o.starts_at<=statement_timestamp() AND o.ends_at>statement_timestamp()";
+    private static final String LIVE_OFFER="o.status='ACTIVE' AND b.status='APPROVED' AND u.active AND o.starts_at<=CURRENT_TIMESTAMP(6) AND o.ends_at>CURRENT_TIMESTAMP(6)";
     private static final RowMapper<Offer> OFFER=(r,n)->new Offer(r.getObject("id",UUID.class),r.getObject("business_id",UUID.class),r.getString("business_name"),r.getObject("city_id",UUID.class),r.getString("title"),r.getString("description"),r.getString("discount_type"),r.getBigDecimal("discount_value"),r.getBigDecimal("minimum_subtotal"),r.getObject("starts_at",OffsetDateTime.class),r.getObject("ends_at",OffsetDateTime.class),r.getString("status"));
     private static final String FEATURE_SQL="SELECT f.*,b.name business_name,b.city_id,c.name city_name,p.name product_name,p.variant_label,p.price,p.in_stock FROM featured_placements f JOIN businesses b ON b.id=f.business_id JOIN cities c ON c.id=b.city_id JOIN users u ON u.id=b.owner_id LEFT JOIN products p ON p.id=f.product_id ";
     private static final RowMapper<Feature> FEATURE=(r,n)->new Feature(r.getObject("id",UUID.class),r.getObject("business_id",UUID.class),r.getString("business_name"),r.getObject("product_id",UUID.class),r.getString("product_name"),r.getString("variant_label"),r.getBigDecimal("price"),(Boolean)r.getObject("in_stock"),r.getObject("city_id",UUID.class),r.getString("city_name"),r.getObject("starts_at",OffsetDateTime.class),r.getObject("ends_at",OffsetDateTime.class),r.getBoolean("active"));
@@ -53,7 +53,7 @@ public class GrowthService {
         if(start.isBefore(now.minusDays(1))||start.isAfter(now.plusDays(180))||!end.isAfter(now)||!end.isAfter(start)||end.isAfter(start.plusDays(90)))
             throw bad("Schedule must end in the future, last at most 90 days and start within 180 days");
     }
-    public List<Offer> publicOffers(UUID city,UUID business,int page,int size){return db.query(OFFER_SQL+"WHERE "+LIVE_OFFER+" AND (CAST(? AS uuid) IS NULL OR b.city_id=?) AND (CAST(? AS uuid) IS NULL OR b.id=?) ORDER BY o.ends_at,o.id LIMIT ? OFFSET ?",OFFER,city,city,business,business,size,BusinessService.offset(page,size));}
+    public List<Offer> publicOffers(UUID city,UUID business,int page,int size){return db.query(OFFER_SQL+"WHERE "+LIVE_OFFER+" AND (? IS NULL OR b.city_id=?) AND (? IS NULL OR b.id=?) ORDER BY o.ends_at,o.id LIMIT ? OFFSET ?",OFFER,city,city,business,business,size,BusinessService.offset(page,size));}
     public List<Offer> ownOffers(UUID user,UUID id,int page,int size){requireOwner(user,id);return db.query(OFFER_SQL+"WHERE o.business_id=? ORDER BY o.created_at DESC,o.id LIMIT ? OFFSET ?",OFFER,id,size,BusinessService.offset(page,size));}
     public List<Offer> adminOffers(OfferState status,int page,int size){String s=status==null?"":status.name();return db.query(OFFER_SQL+"WHERE (?='' OR o.status=?) ORDER BY o.created_at DESC,o.id LIMIT ? OFFSET ?",OFFER,s,s,size,BusinessService.offset(page,size));}
     private Offer offer(UUID id){return db.query(OFFER_SQL+"WHERE o.id=?",OFFER,id).stream().findFirst().orElseThrow(GrowthService::missing);}
@@ -88,7 +88,7 @@ public class GrowthService {
             .map(o->new AppliedOffer(o.id(),o.title(),discount(DiscountType.valueOf(o.discountType()),o.discountValue(),subtotal)))
             .filter(o->o.discount().signum()>0).sorted(Comparator.comparing(AppliedOffer::discount).reversed().thenComparing(AppliedOffer::id)).findFirst().orElse(null);
     }
-    public List<Feature> publicFeatures(UUID city,int page,int size){return db.query(FEATURE_SQL+"WHERE f.active AND f.starts_at<=statement_timestamp() AND f.ends_at>statement_timestamp() AND b.status='APPROVED' AND u.active AND (f.product_id IS NULL OR (p.published AND p.business_id=b.id)) AND (CAST(? AS uuid) IS NULL OR b.city_id=?) ORDER BY f.ends_at,f.id LIMIT ? OFFSET ?",FEATURE,city,city,size,BusinessService.offset(page,size));}
+    public List<Feature> publicFeatures(UUID city,int page,int size){return db.query(FEATURE_SQL+"WHERE f.active AND f.starts_at<=CURRENT_TIMESTAMP(6) AND f.ends_at>CURRENT_TIMESTAMP(6) AND b.status='APPROVED' AND u.active AND (f.product_id IS NULL OR (p.published AND p.business_id=b.id)) AND (? IS NULL OR b.city_id=?) ORDER BY f.ends_at,f.id LIMIT ? OFFSET ?",FEATURE,city,city,size,BusinessService.offset(page,size));}
     public List<Feature> features(int page,int size){return db.query(FEATURE_SQL+"ORDER BY f.updated_at DESC,f.id LIMIT ? OFFSET ?",FEATURE,size,BusinessService.offset(page,size));}
     private Feature feature(UUID id){return db.query(FEATURE_SQL+"WHERE f.id=?",FEATURE,id).stream().findFirst().orElseThrow(GrowthService::missing);}
     private void validateTarget(UUID business,UUID product){

@@ -21,7 +21,6 @@ __pycache__/
 *.dump.partial.*
 backups/
 
-!deployment/.env.production.example
 *.jks
 *.keystore
 *.p12
