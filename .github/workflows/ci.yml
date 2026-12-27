@@ -36,7 +36,7 @@ jobs:
           CREATE USER 'degloorone'@'127.0.0.1' IDENTIFIED BY 'ci-only-password';
           GRANT ALL PRIVILEGES ON degloorone.* TO 'degloorone'@'127.0.0.1';
           SQL
-      - run: mvn -B -f backend/pom.xml verify
+      - run: mvn -B -f backend/pom.xml "-Dtest=*Test,*IT" verify
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.50.4'

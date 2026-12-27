@@ -49,10 +49,10 @@ public class EmploymentService {
     private static ResponseStatusException forbidden(){return new ResponseStatusException(HttpStatus.FORBIDDEN,"Approved employer or candidate required");}
     private static LocalDate today(){return LocalDate.now(INDIA);}
     private static String clean(String value){return Objects.requireNonNullElse(value,"").strip();}
-    private void city(UUID city){if(!Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM cities WHERE id=?)",Boolean.class,city)))throw bad("Unknown city");}
-    private void role(UUID user,String role){db.update("INSERT INTO user_roles(user_id,role_name) VALUES (?,?) ON CONFLICT DO NOTHING",user,role);}
+    private void city(UUID city){if(!Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM cities WHERE id=?)",Boolean.class,city.toString())))throw bad("Unknown city");}
+    private void role(UUID user,String role){db.update("INSERT INTO user_roles(user_id,role_name) VALUES (?,?) ON DUPLICATE KEY UPDATE role_name=role_name",user.toString(),role);}
     private void audit(UUID actor,String action,UUID entity,String details){db.update("INSERT INTO audit_logs(id,actor_id,action,entity_id,details) VALUES (?,?,?,?,?)",UUID.randomUUID(),actor,action,entity,details);}
-    private void lockUser(UUID user){if(db.query("SELECT id FROM users WHERE id=? AND active FOR UPDATE",(r,n)->r.getObject(1,UUID.class),user).isEmpty())throw missing();}
+    private void lockUser(UUID user){if(db.query("SELECT id FROM users WHERE id=? AND active FOR UPDATE",(r,n)->r.getString(1),user.toString()).isEmpty())throw missing();}
     public Employer employer(UUID user){return db.query(EMPLOYER_SQL+"WHERE e.user_id=?",EMPLOYER,user).stream().findFirst().orElseThrow(EmploymentService::missing);}
     private Employer employerById(UUID id){return db.query(EMPLOYER_SQL+"WHERE e.id=?",EMPLOYER,id).stream().findFirst().orElseThrow(EmploymentService::missing);}
     private Employer approved(UUID user){Employer e=employer(user);if(!e.status().equals("APPROVED"))throw forbidden();return e;}
@@ -77,20 +77,23 @@ public class EmploymentService {
         notifications.emit(e.userId(),"employer:"+id+":"+UUID.randomUUID(),"EMPLOYER_VERIFICATION","Employer verification","Your employer application has been reviewed.","EMPLOYER",id);
         return employerById(id);
     }
-    public Seeker seeker(UUID user){return db.query(SEEKER_SQL+"WHERE s.user_id=?",SEEKER,user).stream().findFirst().orElseThrow(EmploymentService::missing);}
+    public Seeker seeker(UUID user){return db.query(SEEKER_SQL+"WHERE s.user_id=?",SEEKER,user.toString()).stream().findFirst().orElseThrow(EmploymentService::missing);}
     @Transactional public Seeker saveSeeker(UUID user,SeekerInput b){
         lockUser(user);city(b.cityId());
         db.update("INSERT INTO job_seeker_profiles(user_id,city_id,name,phone,skills,education,experience_years,summary,alerts_enabled,alert_category) VALUES (?,?,?,?,?,?,?,?,?,?) "+
-            "ON CONFLICT(user_id) DO UPDATE SET city_id=excluded.city_id,name=excluded.name,phone=excluded.phone,skills=excluded.skills,education=excluded.education,experience_years=excluded.experience_years,summary=excluded.summary,alerts_enabled=excluded.alerts_enabled,alert_category=excluded.alert_category,updated_at=now()",
-            user,b.cityId(),clean(b.name()),b.phone(),clean(b.skills()),clean(b.education()),b.experienceYears(),clean(b.summary()),b.alertsEnabled(),clean(b.alertCategory()));
+            "AS incoming ON DUPLICATE KEY UPDATE city_id=incoming.city_id,name=incoming.name,phone=incoming.phone,"+
+            "skills=incoming.skills,education=incoming.education,experience_years=incoming.experience_years,"+
+            "summary=incoming.summary,alerts_enabled=incoming.alerts_enabled,alert_category=incoming.alert_category,updated_at=now(6)",
+            user.toString(),b.cityId().toString(),clean(b.name()),b.phone(),clean(b.skills()),clean(b.education()),b.experienceYears(),clean(b.summary()),b.alertsEnabled(),clean(b.alertCategory()));
         role(user,"JOB_SEEKER");return seeker(user);
     }
     public List<PublicJob> discover(String q,UUID city,String category,Type type,int page,int size){
         if(q.length()>150||category.length()>80)throw bad("Invalid job filters");
         String t=type==null?"":type.name();
+        String cityId=Objects.toString(city,null);
         return db.query(JOB_SQL+"WHERE "+LIVE+" AND (? IS NULL OR e.city_id=?) AND (?='' OR lower(j.category)=lower(?)) AND (?='' OR j.employment_type=?) "+
             "AND (?='' OR LOCATE(LOWER(?),LOWER(CONCAT(j.title,' ',j.description,' ',j.requirements,' ',j.category,' ',j.area,' ',e.name)))>0) ORDER BY j.published_at DESC,j.id LIMIT ? OFFSET ?",
-            PUBLIC,today(),city,city,category,category,t,t,q,q,size,BusinessService.offset(page,size));
+            PUBLIC,today(),cityId,cityId,category,category,t,t,q,q,size,BusinessService.offset(page,size));
     }
     public PublicJob publicJob(UUID id){return db.query(JOB_SQL+"WHERE j.id=? AND "+LIVE,PUBLIC,id,today()).stream().findFirst().orElseThrow(EmploymentService::missing);}
     private ManagedJob managed(UUID id){return db.query(JOB_SQL+"WHERE j.id=?",MANAGED,id).stream().findFirst().orElseThrow(EmploymentService::missing);}

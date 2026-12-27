@@ -64,8 +64,9 @@ public class ServiceMarketplace {
     }
     public List<PublicProvider> discover(String q,UUID city,UUID category,String categoryName,boolean availableOnly,double minRating,int page,int size){
         if(q.length()>150||categoryName.length()>80||!Double.isFinite(minRating)||minRating<0||minRating>5)throw bad("Invalid service filters");
+        String cityId=Objects.toString(city,null);
         return db.query(PUBLIC_SQL+"WHERE "+PUBLIC_FILTER+" AND (? IS NULL OR p.city_id=?) AND (NOT ? OR p.available) AND COALESCE(r.average,0)>=? AND EXISTS(SELECT 1 FROM service_provider_categories pc JOIN service_categories c ON c.id=pc.category_id WHERE pc.provider_id=p.id AND c.active AND (? IS NULL OR c.id=?) AND (?='' OR lower(c.name)=lower(?)) AND (?='' OR LOCATE(LOWER(?),LOWER(CONCAT(p.name,' ',p.description,' ',p.area,' ',c.name)))>0)) ORDER BY p.available DESC,p.name,p.id LIMIT ? OFFSET ?",
-            this::publicRow,city,city,availableOnly,minRating,category,category,categoryName,categoryName,q,q,size,BusinessService.offset(page,size));
+            this::publicRow,cityId,cityId,availableOnly,minRating,category,category,categoryName,categoryName,q,q,size,BusinessService.offset(page,size));
     }
     public PublicProvider publicProvider(UUID id){return db.query(PUBLIC_SQL+"WHERE p.id=? AND "+PUBLIC_FILTER,this::publicRow,id).stream().findFirst().orElseThrow(ServiceMarketplace::missing);}
     public Profile profile(UUID user){return db.query(PROFILE_SQL+"WHERE p.user_id=?",this::profileRow,user).stream().findFirst().orElseThrow(ServiceMarketplace::missing);}
