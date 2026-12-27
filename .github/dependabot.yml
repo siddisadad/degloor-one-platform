@@ -16,6 +16,18 @@ updates:
     directory: /web
     schedule:
       interval: weekly
+    # React and its DOM renderer must always be upgraded as a matching pair.
+    groups:
+      react-runtime:
+        patterns:
+          - "react"
+          - "react-dom"
+        applies-to: version-updates
+      react-runtime-security:
+        patterns:
+          - "react"
+          - "react-dom"
+        applies-to: security-updates
   - package-ecosystem: github-actions
     directory: /
     schedule:
