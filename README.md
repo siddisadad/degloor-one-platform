@@ -34,6 +34,9 @@ The bootstrap refuses to elevate an existing non-admin account. Remove bootstrap
 
 Web app: http://localhost:5173 · API base: http://localhost:8080/api/v1 · Swagger UI: http://localhost:8080/swagger-ui.html · Health: http://localhost:8080/actuator/health. OpenAPI JSON is at http://localhost:8080/v3/api-docs. Swagger UI and OpenAPI are disabled in the production profile.
 
+**Interactive API documentation:** open [Swagger UI](http://localhost:8080/swagger-ui.html) after starting the backend and MySQL. Select one of the eight API modules. In **Authentication & account**, execute `POST /api/v1/auth/login` with a local test account, copy only `accessToken`, and paste it into **Authorize** without the bearer prefix. Test `GET /api/v1/users/me` to confirm access. The full OpenAPI document is also available as [JSON](http://localhost:8080/v3/api-docs) or [YAML](http://localhost:8080/v3/api-docs.yaml). Use synthetic data; avoid exposing a development backend to the public internet. Production serves neither Swagger nor OpenAPI, including at the HTTPS edge.
+
+
 ### First end-to-end workflow
 
 1. Register a customer account and sign in on the web app.

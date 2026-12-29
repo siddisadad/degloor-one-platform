@@ -36,6 +36,8 @@ headers, _ = call("/api/v1/admin/users", expected=401)
 assert "no-store" in headers["Cache-Control"]
 _, response = call("/api/v1/payments/webhook", "POST", b"{}", 503, {"Content-Type":"application/json"})
 assert json.loads(response)["code"] == "HTTP_503"
+for path in ("/swagger-ui.html","/swagger-ui/index.html","/v3/api-docs","/v3/api-docs.yaml","/v3/api-docs/01-account"):
+    call(path, expected=404 if edge else 401)
 if edge:
     headers, _ = call("/")
     for name in ("Strict-Transport-Security","Content-Security-Policy","X-Content-Type-Options","X-Frame-Options"):

@@ -33,6 +33,8 @@ class ProductionGuardTest {
     @Test void prohibitsSandboxAndStoredBootstrapSecrets() {
         for (var values : java.util.List.<Map<String,Object>>of(
             Map.of("app.payment-sandbox-enabled", true),
+            Map.of("springdoc.api-docs.enabled", true),
+            Map.of("springdoc.swagger-ui.enabled", true),
             Map.of("spring.flyway.placeholders.demo-data-enabled", true),
             Map.of("app.payment-sandbox-secret", "test-secret"),
             Map.of("app.admin-email","admin@example.invalid"),

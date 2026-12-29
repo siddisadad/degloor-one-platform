@@ -4,6 +4,24 @@ Base `/api/v1`. JSON. Successful authenticated calls use `Authorization: Bearer 
 
 Interactive API reference: run the backend locally and open `/swagger-ui.html`; the machine-readable OpenAPI document is at `/v3/api-docs`. Use the access token from `/auth/login` with Swagger UI's **Authorize** dialog for protected endpoints. Documentation endpoints are disabled in the production profile.
 
+### Swagger module documents (development or trusted staging)
+
+| Group | OpenAPI JSON |
+|---|---|
+| Authentication and account | `/v3/api-docs/01-account` |
+| Businesses and product catalogue | `/v3/api-docs/02-directory` |
+| Orders, payments and delivery | `/v3/api-docs/03-commerce` |
+| Services and reviews | `/v3/api-docs/04-services` |
+| Employment and jobs | `/v3/api-docs/05-jobs` |
+| Offers and business growth | `/v3/api-docs/06-growth` |
+| Notifications, support and notice | `/v3/api-docs/07-support` |
+| Administration | `/v3/api-docs/08-admin` |
+
+The full specification is available at `/v3/api-docs` (JSON) and `/v3/api-docs.yaml` (YAML). Each API operation indicates whether opaque bearer authentication is required. Administrator routes also describe the applicable roles; endpoint-specific role and ownership checks still apply. The documentation uses a relative server URL; Swagger does not persist access tokens or accept query-string configuration overrides. The references describe cash checkout and the disabled-by-default local UPI simulator, not a real payment gateway.
+
+Test the documentation using `python3 scripts/swagger_smoke.py` on the local development instance. The CI smoke suite checks group coverage, bearer requirements, the UI/JSON/YAML resources and unauthenticated rejection. Production configuration refuses attempts to enable Swagger, and the edge returns 404 for all documentation paths.
+
+
 | Method | Path | Authorization | Response |
 |---|---|---|---|
 | POST | /auth/register | public | 201 user |

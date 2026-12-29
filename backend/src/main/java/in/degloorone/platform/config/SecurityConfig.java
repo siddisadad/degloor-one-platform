@@ -8,6 +8,8 @@ import java.io.IOException;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.*;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -23,7 +25,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Configuration
 public class SecurityConfig {
     @Bean PasswordEncoder encoder(){return new BCryptPasswordEncoder(12);}
-    @Bean SecurityFilterChain chain(HttpSecurity http,AuthService auth,ObjectMapper json,RequestRateLimiter limiter,TrustedClientAddress clientAddress) throws Exception {
+    @Bean SecurityFilterChain chain(HttpSecurity http,AuthService auth,ObjectMapper json,RequestRateLimiter limiter,TrustedClientAddress clientAddress,Environment environment) throws Exception {
         var bearer=new OncePerRequestFilter(){@Override protected void doFilterInternal(HttpServletRequest req,HttpServletResponse resp,FilterChain chain)throws ServletException,IOException{
             String path=req.getServletPath();
             if(path.startsWith("/api/")&&!req.getMethod().equals("OPTIONS")){
@@ -40,13 +42,17 @@ public class SecurityConfig {
         }};
         return http.csrf(csrf->csrf.disable()).cors(cors->{}).sessionManagement(s->s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .exceptionHandling(e->e.authenticationEntryPoint((req,resp,ex)->{resp.setStatus(401);resp.setContentType("application/json");json.writeValue(resp.getWriter(),ApiErrors.body("UNAUTHORIZED","Sign in required"));}).accessDeniedHandler((req,resp,ex)->{resp.setStatus(403);resp.setContentType("application/json");json.writeValue(resp.getWriter(),ApiErrors.body("FORBIDDEN","Permission denied"));}))
-            .authorizeHttpRequests(a->a.requestMatchers("/actuator/health","/actuator/health/liveness","/actuator/health/readiness").permitAll()
-                .requestMatchers("/swagger-ui.html","/swagger-ui/**","/v3/api-docs/**").permitAll()
-                .requestMatchers(HttpMethod.POST,"/api/v1/auth/register","/api/v1/auth/login","/api/v1/auth/refresh","/api/v1/payments/webhook").permitAll()
-                .requestMatchers("/api/v1/admin/**").hasAnyRole("ADMIN","SUPER_ADMIN")
-                .requestMatchers(HttpMethod.GET,"/api/v1/businesses/mine").authenticated()
-                .requestMatchers(HttpMethod.GET,"/api/v1/businesses","/api/v1/businesses/*","/api/v1/businesses/*/products","/api/v1/search","/api/v1/cities","/api/v1/products/*/image","/api/v1/businesses/*/reviews","/api/v1/services/categories","/api/v1/services/providers","/api/v1/services/providers/*","/api/v1/services/providers/*/reviews","/api/v1/jobs","/api/v1/jobs/*","/api/v1/offers","/api/v1/featured","/api/v1/subscription-plans","/api/v1/platform/notice").permitAll()
-                .anyRequest().authenticated()).addFilterBefore(bearer,UsernamePasswordAuthenticationFilter.class).build();
+            .authorizeHttpRequests(a->{
+                a.requestMatchers("/actuator/health","/actuator/health/liveness","/actuator/health/readiness").permitAll();
+                if (environment.acceptsProfiles(Profiles.of("production")))
+                    a.requestMatchers(ApiAccessRules.DOCUMENTATION).denyAll();
+                else a.requestMatchers(ApiAccessRules.DOCUMENTATION).permitAll();
+                a.requestMatchers(HttpMethod.POST,ApiAccessRules.PUBLIC_POST).permitAll()
+                    .requestMatchers(ApiAccessRules.ADMIN).hasAnyRole("ADMIN","SUPER_ADMIN")
+                    .requestMatchers(HttpMethod.GET,ApiAccessRules.PRIVATE_BUSINESSES).authenticated()
+                    .requestMatchers(HttpMethod.GET,ApiAccessRules.PUBLIC_GET).permitAll()
+                    .anyRequest().authenticated();
+            }).addFilterBefore(bearer,UsernamePasswordAuthenticationFilter.class).build();
     }
     @Bean CorsConfigurationSource cors(@Value("${app.cors-origin}") String origin){var c=new CorsConfiguration();c.setAllowedOrigins(List.of(origin));c.setAllowedMethods(List.of("GET","POST","PUT","DELETE","OPTIONS"));c.setAllowedHeaders(List.of("Authorization","Content-Type"));c.setExposedHeaders(List.of("X-Request-ID","Retry-After"));var source=new UrlBasedCorsConfigurationSource();source.registerCorsConfiguration("/api/**",c);return source;}
 }

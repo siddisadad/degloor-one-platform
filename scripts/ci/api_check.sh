@@ -41,7 +41,7 @@ for attempt in $(seq 1 90); do
 done
 curl --noproxy '*' -fsS --max-time 5 "$RELEASE_BASE/actuator/health/readiness"
 case "$mode" in
-  smoke) python3 scripts/smoke.py ;;
+  smoke) python3 scripts/swagger_smoke.py; python3 scripts/smoke.py ;;
   rate-limit) python3 scripts/rate_limit_smoke.py ;;
   mobile) (
     cd mobile

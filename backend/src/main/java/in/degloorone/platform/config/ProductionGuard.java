@@ -29,6 +29,9 @@ public final class ProductionGuard implements ApplicationContextInitializer<Conf
                 && !env.getProperty("spring.flyway.out-of-order", Boolean.class, false)
                 && !env.getProperty("spring.flyway.clean-on-validation-error", Boolean.class, false),
                 "Flyway must validate all migrations against the restricted datasource, without baseline, out-of-order or clean");
+        require(!env.getProperty("springdoc.api-docs.enabled", Boolean.class, false)
+            && !env.getProperty("springdoc.swagger-ui.enabled", Boolean.class, false),
+            "Swagger UI and OpenAPI documents must be disabled in production");
         require(validMysqlTlsUrl(env.getProperty("spring.datasource.url", "")),
                 "Set a MySQL JDBC URL with sslMode=REQUIRED, VERIFY_CA or VERIFY_IDENTITY");
         require(!env.getProperty("spring.flyway.placeholders.demo-data-enabled", Boolean.class, false)

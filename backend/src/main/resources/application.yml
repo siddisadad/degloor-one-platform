@@ -16,6 +16,20 @@ spring:
     enabled: true
     placeholders:
       demo-data-enabled: ${APP_DEMO_DATA_ENABLED:false}
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+    path: /swagger-ui.html
+    urls-primary-name: "01 Authentication & account"
+    disable-swagger-default-url: true
+    persist-authorization: false
+    query-config-enabled: false
+    operations-sorter: alpha
+    tags-sorter: alpha
+    doc-expansion: none
+    filter: true
 server:
   forward-headers-strategy: none
   error:
